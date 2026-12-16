@@ -39,7 +39,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/register", cred("alice"))[0], 409)
         self.assertEqual(self.call("/login", {"name": "alice", "password": "wrong11"})[0], 403)
         self.assertEqual(self.call("/users")[0], 401)
-        self.assertIn("боб", self.call("/users", token=a)[1]["users"])
+        users = self.call("/users", token=a)[1]
+        self.assertIn("боб", users["users"])
+        self.assertNotIn("eve", users["online"])
 
         got = []
         t = threading.Thread(target=lambda: got.append(self.call("/messages?after=0&wait=5", token=b)))

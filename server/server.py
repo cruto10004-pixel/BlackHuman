@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 
 lock = threading.Condition()
 db = None
+seen = {}  # имя -> время последнего запроса, для статуса «в сети»
 
 
 def init_db(path):
@@ -62,6 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             row = db.execute("SELECT name FROM tokens WHERE token=?", (token,)).fetchone()
         if not row:
             raise ApiError(401, "нужно войти заново")
+        seen[row[0]] = time.monotonic()
         return row[0]
 
     def handle_api(self, method):
@@ -74,7 +76,10 @@ class Handler(BaseHTTPRequestHandler):
                 me = self.user()
                 with lock:
                     rows = db.execute("SELECT name FROM users WHERE name!=? ORDER BY name", (me,)).fetchall()
-                self.reply(200, {"users": [r[0] for r in rows]})
+                names = [r[0] for r in rows]
+                now = time.monotonic()
+                online = [n for n in names if now - seen.get(n, -1000) < 40]
+                self.reply(200, {"users": names, "online": online})
             elif route == ("POST", "/send"):
                 self.reply(200, self.send_message(self.user(), self.body()))
             elif route == ("GET", "/messages"):
