@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -35,7 +36,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements RubberDock.Host {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final List<JSONObject> messages = new ArrayList<>();
@@ -49,6 +50,8 @@ public class MainActivity extends Activity {
     private Ui ui_;
     private int tab;                     // 0 чаты, 1 контакты, 2 настройки
     private LinearLayout rows;           // список на главном экране
+    private RubberDock dock;
+    private View scrim;                  // закрывает карточку панели по нажатию мимо
     private TextView status;             // «в сети» в шапке чата
     private String lastDay = "";
     private final List<String> users = new ArrayList<>();
@@ -115,6 +118,7 @@ public class MainActivity extends Activity {
             JSONArray on = result.optJSONArray("online");
             for (int i = 0; on != null && i < on.length(); i++) online.add(on.getString(i));
             fillRows();
+            if (peer == null && dock != null) dock.refreshCard(false);
             if (peer != null) status.setText(online.contains(peer) ? "в сети" : "не в сети");
         });
     }
@@ -128,7 +132,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (peer != null) showMain();
+        if (peer == null && dock != null && dock.isExpanded()) dock.collapse();
+        else if (peer != null) showMain();
         else if (token != null && tab != 0) openTab(0);
         else super.onBackPressed();
     }
@@ -203,8 +208,9 @@ public class MainActivity extends Activity {
 
         FrameLayout body = new FrameLayout(this);
         ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
         LinearLayout content = column();
-        content.setPadding(ui_.dp(8), 0, ui_.dp(8), ui_.dp(88));
+        content.setPadding(ui_.dp(8), 0, ui_.dp(8), ui_.dp(168));
         scroll.addView(content);
         body.addView(scroll);
         if (tab == 2) {
@@ -219,39 +225,79 @@ public class MainActivity extends Activity {
             fab.setOnClickListener(v -> openTab(1));
             FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui_.dp(62), ui_.dp(62),
                     Gravity.BOTTOM | Gravity.END);
-            p.setMargins(0, 0, ui_.dp(18), ui_.dp(14));
+            p.setMargins(0, 0, ui_.dp(18), ui_.dp(92));
             body.addView(fab, p);
         }
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(bottomBar(), margins(-1, -2, 12, 4, 12, 10));
-        setContentView(root);
+        FrameLayout layers = new FrameLayout(this);
+        layers.addView(root);
+        scrim = new View(this);
+        scrim.setBackgroundColor(0x66000000);
+        scrim.setOnClickListener(v -> dock.collapse());
+        layers.addView(scrim);
+        if (dock == null) {
+            int[] icons = {R.drawable.ic_chat, R.drawable.ic_people, R.drawable.ic_settings};
+            dock = new RubberDock(this, ui_, icons, tab, this);
+        } else if (dock.getParent() != null) {
+            ((ViewGroup) dock.getParent()).removeView(dock);
+        }
+        scrim.setVisibility(dock.isExpanded() ? View.VISIBLE : View.GONE);
+        layers.addView(dock, dock.dockParams());
+        dock.select(tab);
+        setContentView(layers);
         loadUsers();
     }
 
-    private View bottomBar() {
-        LinearLayout bar = row();
-        bar.setPadding(ui_.dp(6), ui_.dp(6), ui_.dp(6), ui_.dp(6));
-        bar.setBackground(ui_.round(ui_.card, 30));
-        String[] labels = {"Чаты", "Контакты", "Настройки"};
-        int[] icons = {R.drawable.ic_chat, R.drawable.ic_people, R.drawable.ic_settings};
-        for (int i = 0; i < labels.length; i++) {
-            int index = i;
-            boolean active = tab == i;
-            LinearLayout item = column();
-            item.setGravity(Gravity.CENTER);
-            item.setPadding(0, ui_.dp(7), 0, ui_.dp(7));
-            item.setBackground(ui_.pressable(active ? ui_.accentSoft : 0, 24));
-            ImageView image = new ImageView(this);
-            image.setImageResource(icons[i]);
-            image.setColorFilter(active ? ui_.accent : ui_.muted);
-            item.addView(image, square(24));
-            TextView label = ui_.text(labels[i], 11, active ? ui_.text : ui_.muted, ui_.bold);
-            label.setGravity(Gravity.CENTER);
-            item.addView(label);
-            item.setOnClickListener(v -> openTab(index));
-            bar.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+    // ---------- нижняя панель ----------
+
+    @Override
+    public void onTab(int index) {
+        openTab(index);
+    }
+
+    @Override
+    public void onExpanded(boolean expanded) {
+        if (scrim != null) scrim.setVisibility(expanded ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    public void fillCard(int index, LinearLayout card) {
+        if (index == 2) {
+            card.addView(ui_.text(name, 18, ui_.text, ui_.heavy));
+            card.addView(oneLine(ui_.text(server, 13, ui_.muted, ui_.regular)));
+            card.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> logout()), spaced(48, 14));
+            return;
         }
-        return bar;
+        List<String> list = new ArrayList<>();
+        for (String user : users) {
+            if (index == 0 ? unread(user) > 0 : online.contains(user)) list.add(user);
+        }
+        card.addView(ui_.text(index == 0 ? "Непрочитанные" : "Сейчас в сети", 17, ui_.text, ui_.heavy));
+        if (list.isEmpty()) {
+            TextView empty = ui_.text(index == 0 ? "Всё прочитано" : "Никого нет", 14, ui_.muted, ui_.regular);
+            empty.setPadding(0, ui_.dp(8), 0, ui_.dp(8));
+            card.addView(empty);
+        }
+        for (String user : list.subList(0, Math.min(3, list.size()))) {
+            LinearLayout item = row();
+            item.setPadding(0, ui_.dp(7), 0, ui_.dp(7));
+            item.setBackground(ui_.pressable(0, 18));
+            item.addView(ui_.avatar(user, 40, online.contains(user)));
+            TextView label = oneLine(ui_.text(user, 15, ui_.text, ui_.bold));
+            label.setPadding(ui_.dp(12), 0, 0, 0);
+            item.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            if (index == 0) item.addView(ui_.text(String.valueOf(unread(user)), 13, ui_.accent, ui_.heavy));
+            item.setOnClickListener(v -> showChat(user));
+            card.addView(item);
+        }
+    }
+
+    private int unread(String user) {
+        int n = 0;
+        for (JSONObject m : messages) {
+            if (m.optString("from").equals(user) && m.optLong("id") > readId(user)) n++;
+        }
+        return n;
     }
 
     private void openTab(int index) {
@@ -319,10 +365,7 @@ public class MainActivity extends Activity {
             LinearLayout right = column();
             right.setGravity(Gravity.END);
             right.addView(ui_.text(clock(last), 12, ui_.muted, ui_.regular));
-            int unread = 0;
-            for (JSONObject m : messages) {
-                if (m.optString("from").equals(user) && m.optLong("id") > readId(user)) unread++;
-            }
+            int unread = unread(user);
             if (unread > 0) {
                 TextView badge = ui_.text(String.valueOf(unread), 12, Color.WHITE, ui_.bold);
                 badge.setGravity(Gravity.CENTER);
@@ -371,6 +414,7 @@ public class MainActivity extends Activity {
     }
 
     private void showChat(String user) {
+        if (dock != null) dock.collapse();
         peer = user;
         rows = null;
         lastDay = "";
@@ -526,6 +570,8 @@ public class MainActivity extends Activity {
     private void logout() {
         session++;
         token = null;
+        dock = null;
+        scrim = null;
         messages.clear();
         users.clear();
         online.clear();
