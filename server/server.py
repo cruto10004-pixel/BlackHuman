@@ -35,11 +35,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, data):
         body = json.dumps(data, ensure_ascii=False).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # клиент уже закрыл соединение
 
     def body(self):
         try:
@@ -80,8 +83,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "не найдено")
         except ApiError as e:
             self.reply(e.code, {"error": str(e)})
-        except (BrokenPipeError, ConnectionResetError):
-            pass
 
     def auth(self, register, data):
         name = str(data.get("name", "")).strip().lower()
