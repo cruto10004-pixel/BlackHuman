@@ -8,7 +8,9 @@ import android.text.format.DateUtils;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -24,6 +26,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
@@ -49,6 +52,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
     private ScrollView chatScroll;
     private Ui ui_;
     private int tab;                     // 0 чаты, 1 контакты, 2 настройки, 3 профиль
+    private JSONObject profile = new JSONObject();
     private LinearLayout rows;           // список на главном экране
     private RubberDock dock;
     private View scrim;                  // закрывает карточку панели по нажатию мимо
@@ -86,6 +90,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             showLogin();
         } else {
             startPolling();
+            storeAccount(true);
             showMain();
         }
     }
@@ -135,6 +140,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         if (peer == null && dock != null && dock.isExpanded()) dock.collapse();
         else if (peer != null) showMain();
         else if (token != null && tab != 0) openTab(0);
+        else if (token == null && !accounts().isEmpty()) switchTo(accounts().get(accounts().size() - 1));
         else super.onBackPressed();
     }
 
@@ -174,6 +180,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
         rows = null;
         LinearLayout root = screen();
 
+        TextView barTitle = ui_.text(tab == 2 ? "Настройки" : name, 19, ui_.text, ui_.heavy);
+        if (tab >= 2) topBar(root, barTitle, tab == 2);
         LinearLayout header = row();
         header.setPadding(ui_.dp(16), ui_.dp(14), ui_.dp(12), ui_.dp(10));
         header.addView(ui_.avatar(name, 48, false));
@@ -185,7 +193,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             header.addView(ui_.icon(R.drawable.ic_search, ui_.text, 10, 0), square(46));
             header.getChildAt(header.getChildCount() - 1).setOnClickListener(v -> searchDialog());
         }
-        root.addView(header);
+        if (tab < 2) root.addView(header);
 
         if (tab == 0) {
             LinearLayout chips = row();
@@ -231,6 +239,11 @@ public class MainActivity extends Activity implements RubberDock.Host {
             body.addView(fab, p);
         }
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (tab >= 2) {
+            float start = ui_.dp(110), range = ui_.dp(50);
+            scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) ->
+                    barTitle.setAlpha(Math.max(0, Math.min(1, (y - start) / range))));
+        }
         FrameLayout layers = new FrameLayout(this);
         layers.addView(root);
         scrim = new View(this);
@@ -249,6 +262,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         dock.select(tab);
         setContentView(layers);
         loadUsers();
+        if (tab == 3) loadProfile();
     }
 
     // ---------- нижняя панель ----------
@@ -394,30 +408,292 @@ public class MainActivity extends Activity implements RubberDock.Host {
         return item;
     }
 
+    // ---------- настройки и профиль ----------
+
+    /** Круглая кнопка слева, кнопки справа, заголовок появляется при прокрутке. */
+    private void topBar(LinearLayout root, TextView title, boolean withSearch) {
+        LinearLayout bar = row();
+        bar.setPadding(ui_.dp(12), ui_.dp(10), ui_.dp(12), ui_.dp(6));
+        ImageView qr = ui_.icon(R.drawable.ic_qr, ui_.text, 11, ui_.card);
+        qr.setOnClickListener(v -> soon());
+        bar.addView(qr, square(46));
+        title.setGravity(Gravity.CENTER);
+        title.setAlpha(0);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
+        if (withSearch) tp.leftMargin = ui_.dp(46);   // чтобы заголовок был по центру
+        bar.addView(title, tp);
+        LinearLayout actions = row();
+        actions.setBackground(ui_.round(ui_.card, 24));
+        if (withSearch) {
+            ImageView search = ui_.icon(R.drawable.ic_search, ui_.text, 11, 0);
+            search.setOnClickListener(v -> searchDialog());
+            actions.addView(search, square(46));
+        }
+        ImageView more = ui_.icon(R.drawable.ic_more, ui_.text, 11, 0);
+        more.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setItems(new String[]{"Изменить профиль", "Выйти из аккаунта"}, (d, i) -> {
+                    if (i == 0) editProfile();
+                    else logout();
+                }).show());
+        actions.addView(more, square(46));
+        bar.addView(actions);
+        root.addView(bar);
+    }
+
+    private void profileHead(LinearLayout content, String subtitle, boolean badge) {
+        FrameLayout photo = new FrameLayout(this);
+        photo.addView(ui_.avatar(name, 108, false));
+        if (badge) {
+            ImageView add = ui_.icon(R.drawable.ic_plus, Color.WHITE, 5, ui_.accent);
+            add.setOnClickListener(v -> soon());
+            photo.addView(add, new FrameLayout.LayoutParams(ui_.dp(34), ui_.dp(34), Gravity.BOTTOM | Gravity.END));
+        }
+        LinearLayout.LayoutParams p = margins(-2, -2, 0, 4, 0, 0);
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(photo, p);
+        TextView title = ui_.text(name, 25, ui_.text, ui_.heavy);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, ui_.dp(12), 0, 0);
+        content.addView(title);
+        TextView sub = ui_.text(subtitle, 14, ui_.muted, ui_.bold);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, ui_.dp(2), 0, ui_.dp(16));
+        content.addView(sub);
+    }
+
+    private TextView section(String value) {
+        TextView t = ui_.text(value, 15, ui_.accent, ui_.heavy);
+        t.setPadding(ui_.dp(14), ui_.dp(12), ui_.dp(14), ui_.dp(6));
+        return t;
+    }
+
+    /** Строка настроек: цветной значок, название и пояснение под ним. */
+    private void option(LinearLayout content, int icon, int color, String title, String subtitle, Runnable action) {
+        LinearLayout item = row();
+        item.setPadding(ui_.dp(10), ui_.dp(11), ui_.dp(10), ui_.dp(11));
+        item.setBackground(ui_.pressable(0, 20));
+        item.setOnClickListener(v -> action.run());
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setColorFilter(Color.WHITE);
+        image.setPadding(ui_.dp(8), ui_.dp(8), ui_.dp(8), ui_.dp(8));
+        image.setBackground(ui_.round(color, 12));
+        item.addView(image, square(40));
+        LinearLayout texts = column();
+        texts.setPadding(ui_.dp(18), 0, 0, 0);
+        texts.addView(ui_.text(title, 16, ui_.text, ui_.heavy));
+        texts.addView(ui_.text(subtitle, 13, ui_.muted, ui_.regular));
+        item.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        content.addView(item);
+    }
+
     private void settings(LinearLayout content) {
-        content.addView(info("Сервер", server), spaced(-2, 8));
-        content.addView(info("Тема", "как в настройках телефона"), spaced(-2, 8));
+        profileHead(content, "@" + name, true);
+
+        content.addView(section("Аккаунты"));
+        for (JSONObject account : accounts()) {
+            String other = account.optString("name");
+            if (account.optString("token").equals(token)) continue;
+            accountRow(content, ui_.avatar(other, 38, false), other, v -> switchTo(account));
+        }
+        ImageView plus = ui_.icon(R.drawable.ic_plus, Color.WHITE, 7, ui_.accent);
+        plus.setClickable(false);
+        plus.setLayoutParams(square(38));
+        accountRow(content, plus, "Добавить аккаунт", v -> addAccount());
+
+        content.addView(new View(this), new LinearLayout.LayoutParams(1, ui_.dp(10)));
+        option(content, R.drawable.ic_person, 0xFF2196E8, "Аккаунт", "Номер, дата рождения, «О себе»",
+                this::editProfile);
+        option(content, R.drawable.ic_chat, 0xFFEC9A1E, "Настройки чатов", "Обои, ночной режим, анимации",
+                this::soon);
+        option(content, R.drawable.ic_key, 0xFF3DBB4A, "Конфиденциальность", "Время захода, устройства, ключи доступа",
+                this::soon);
+        option(content, R.drawable.ic_sound, 0xFFE9485B, "Уведомления", "Звуки, звонки, счётчик сообщений",
+                this::soon);
+        option(content, R.drawable.ic_data, 0xFF4A6FE8, "Данные и память", "Сервер: " + server,
+                () -> toast("Сообщения хранятся на сервере " + server));
+        option(content, R.drawable.ic_folder, 0xFF2196E8, "Папки с чатами", "Сортировка чатов по папкам",
+                this::soon);
+        option(content, R.drawable.ic_laptop, 0xFF25AFC9, "Устройства", "Управление активными сеансами",
+                this::soon);
+        option(content, R.drawable.ic_battery, 0xFFEC7A26, "Энергосбережение", "Настройки батареи телефона",
+                () -> startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+        option(content, R.drawable.ic_globe, 0xFFB266E0, "Язык", "Русский", () -> toast("Пока только русский"));
+    }
+
+    private void accountRow(LinearLayout content, View picture, String label, View.OnClickListener click) {
+        LinearLayout item = row();
+        item.setPadding(ui_.dp(11), ui_.dp(8), ui_.dp(10), ui_.dp(8));
+        item.setBackground(ui_.pressable(0, 20));
+        item.setOnClickListener(click);
+        item.addView(picture);
+        TextView text = oneLine(ui_.text(label, 16, ui_.text, ui_.heavy));
+        text.setPadding(ui_.dp(19), 0, 0, 0);
+        item.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView next = new ImageView(this);
+        next.setImageResource(R.drawable.ic_next);
+        next.setColorFilter(ui_.muted);
+        item.addView(next, square(24));
+        content.addView(item);
     }
 
     private void profile(LinearLayout content) {
-        LinearLayout.LayoutParams p = margins(-2, -2, 0, 24, 0, 0);
-        p.gravity = Gravity.CENTER_HORIZONTAL;
-        content.addView(ui_.avatar(name, 112, false), p);
-        TextView title = ui_.text(name, 26, ui_.text, ui_.heavy);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, ui_.dp(14), 0, ui_.dp(16));
-        content.addView(title);
-        content.addView(info("Имя пользователя", name), spaced(-2, 8));
-        content.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> logout()), spaced(54, 16));
+        profileHead(content, "в сети", false);
+
+        LinearLayout tiles = row();
+        tile(tiles, R.drawable.ic_addphoto, "Выбрать фото", v -> soon());
+        tile(tiles, R.drawable.ic_edit, "Изменить", v -> editProfile());
+        tile(tiles, R.drawable.ic_settings, "Настройки", v -> openTab(2));
+        content.addView(tiles);
+
+        LinearLayout music = row();
+        music.setPadding(ui_.dp(14), ui_.dp(7), ui_.dp(14), ui_.dp(7));
+        music.setBackground(ui_.pressable(ui_.card, 18));
+        music.setOnClickListener(v -> soon());
+        ImageView note = new ImageView(this);
+        note.setImageResource(R.drawable.ic_music);
+        note.setColorFilter(ui_.accent);
+        music.addView(note, square(18));
+        TextView track = ui_.text("Добавить музыку", 13, ui_.text, ui_.bold);
+        track.setPadding(ui_.dp(8), 0, 0, 0);
+        music.addView(track);
+        LinearLayout.LayoutParams mp = margins(-2, -2, 0, 12, 0, 8);
+        mp.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(music, mp);
+
+        content.addView(section("Канал"));
+        option(content, R.drawable.ic_chat, ui_.accent, "Мой канал", "Каналы скоро появятся", this::soon);
+
+        field(content, profile.optString("phone"), "Телефон");
+        field(content, profile.optString("bio"), "О себе");
+        field(content, "@" + name, "Имя пользователя");
+        field(content, profile.optString("birthday"), "День рождения");
     }
 
-    private View info(String label, String value) {
+    private void tile(LinearLayout parent, int icon, String label, View.OnClickListener click) {
+        LinearLayout tile = column();
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(0, ui_.dp(12), 0, ui_.dp(10));
+        tile.setBackground(ui_.pressable(ui_.card, 20));
+        tile.setOnClickListener(click);
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setColorFilter(ui_.accent);
+        tile.addView(image, square(26));
+        TextView text = ui_.text(label, 12, ui_.text, ui_.bold);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(0, ui_.dp(5), 0, 0);
+        tile.addView(text);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.setMargins(ui_.dp(5), 0, ui_.dp(5), 0);
+        parent.addView(tile, p);
+    }
+
+    /** Значение крупно, подпись под ним. */
+    private void field(LinearLayout content, String value, String label) {
         LinearLayout box = column();
-        box.setPadding(ui_.dp(18), ui_.dp(14), ui_.dp(18), ui_.dp(14));
-        box.setBackground(ui_.round(ui_.card, 22));
-        box.addView(ui_.text(label, 12, ui_.muted, ui_.bold));
-        box.addView(ui_.text(value, 16, ui_.text, ui_.bold));
-        return box;
+        box.setPadding(ui_.dp(14), ui_.dp(10), ui_.dp(14), ui_.dp(10));
+        box.setBackground(ui_.pressable(0, 18));
+        box.setOnClickListener(v -> editProfile());
+        box.addView(ui_.text(value.isEmpty() ? "Не указано" : value, 16,
+                value.isEmpty() ? ui_.muted : ui_.text, ui_.heavy));
+        box.addView(ui_.text(label, 13, ui_.muted, ui_.regular));
+        content.addView(box);
+    }
+
+    private void loadProfile() {
+        run(() -> Api.call(server, "/profile", token, null), result -> {
+            boolean changed = !result.toString().equals(profile.toString());
+            profile = result;
+            if (changed && peer == null && tab == 3) showMain();
+        });
+    }
+
+    private void editProfile() {
+        LinearLayout form = column();
+        form.setPadding(ui_.dp(20), ui_.dp(8), ui_.dp(20), 0);
+        String[] keys = {"phone", "bio", "birthday"};
+        String[] hints = {"Телефон", "О себе", "День рождения"};
+        EditText[] inputs = new EditText[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            inputs[i] = new EditText(this);
+            inputs[i].setHint(hints[i]);
+            inputs[i].setText(profile.optString(keys[i]));
+            form.addView(inputs[i]);
+        }
+        new AlertDialog.Builder(this).setTitle("Изменить профиль").setView(form)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    JSONObject data = new JSONObject();
+                    try {
+                        for (int i = 0; i < keys.length; i++) data.put(keys[i], inputs[i].getText().toString());
+                    } catch (JSONException e) {
+                        return;
+                    }
+                    run(() -> Api.call(server, "/profile", token, data), result -> {
+                        profile = result;
+                        if (peer == null) showMain();
+                        toast("Сохранено");
+                    });
+                })
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    // ---------- несколько аккаунтов ----------
+
+    private List<JSONObject> accounts() {
+        List<JSONObject> list = new ArrayList<>();
+        try {
+            JSONArray saved = new JSONArray(prefs.getString("accounts", "[]"));
+            for (int i = 0; i < saved.length(); i++) list.add(saved.getJSONObject(i));
+        } catch (JSONException e) {
+            prefs.edit().remove("accounts").apply();
+        }
+        return list;
+    }
+
+    /** Убирает аккаунт с тем же именем и сервером и, если add, записывает текущий. */
+    private void storeAccount(boolean add) {
+        JSONArray result = new JSONArray();
+        for (JSONObject a : accounts()) {
+            if (!(a.optString("name").equals(name) && a.optString("server").equals(server))) result.put(a);
+        }
+        if (add) {
+            try {
+                result.put(new JSONObject().put("server", server).put("name", name).put("token", token));
+            } catch (JSONException e) {
+                return;
+            }
+        }
+        prefs.edit().putString("accounts", result.toString()).apply();
+    }
+
+    private void forgetScreenState() {
+        session++;
+        token = null;
+        dock = null;
+        scrim = null;
+        profile = new JSONObject();
+        messages.clear();
+        users.clear();
+        online.clear();
+    }
+
+    private void switchTo(JSONObject account) {
+        forgetScreenState();
+        server = account.optString("server");
+        name = account.optString("name");
+        token = account.optString("token");
+        prefs.edit().putString("server", server).putString("name", name).putString("token", token).apply();
+        tab = 0;
+        startPolling();
+        showMain();
+    }
+
+    private void addAccount() {
+        forgetScreenState();
+        prefs.edit().remove("token").apply();
+        name = "";
+        showLogin();
     }
 
     private void searchDialog() {
@@ -587,21 +863,19 @@ public class MainActivity extends Activity implements RubberDock.Host {
                     prefs.edit().putString("server", server).putString("name", name)
                             .putString("token", token).apply();
                     tab = 0;
+                    storeAccount(true);
                     startPolling();
                     showMain();
                 });
     }
 
     private void logout() {
-        session++;
-        token = null;
-        dock = null;
-        scrim = null;
-        messages.clear();
-        users.clear();
-        online.clear();
+        storeAccount(false);
+        forgetScreenState();
         prefs.edit().remove("token").apply();
-        showLogin();
+        List<JSONObject> rest = accounts();
+        if (rest.isEmpty()) showLogin();
+        else switchTo(rest.get(rest.size() - 1));
     }
 
     private void run(Task task, Done done) {

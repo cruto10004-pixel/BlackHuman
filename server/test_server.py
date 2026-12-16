@@ -43,6 +43,10 @@ class ServerTest(unittest.TestCase):
         self.assertIn("боб", users["users"])
         self.assertNotIn("eve", users["online"])
 
+        self.assertEqual(self.call("/profile", {"bio": "обо мне"}, a)[1]["bio"], "обо мне")
+        self.assertEqual(self.call("/profile", token=a)[1]["bio"], "обо мне")
+        self.assertEqual(self.call("/profile", token=b)[1]["bio"], "")
+
         got = []
         t = threading.Thread(target=lambda: got.append(self.call("/messages?after=0&wait=5", token=b)))
         t.start()

@@ -18,6 +18,7 @@ def init_db(path):
         CREATE TABLE IF NOT EXISTS messages(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sender TEXT, recipient TEXT, text TEXT, time INTEGER);
+        CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, phone TEXT, bio TEXT, birthday TEXT);
     """)
 
 
@@ -80,6 +81,10 @@ class Handler(BaseHTTPRequestHandler):
                 now = time.monotonic()
                 online = [n for n in names if now - seen.get(n, -1000) < 40]
                 self.reply(200, {"users": names, "online": online})
+            elif route == ("GET", "/profile"):
+                self.reply(200, self.profile(self.user()))
+            elif route == ("POST", "/profile"):
+                self.reply(200, self.save_profile(self.user(), self.body()))
             elif route == ("POST", "/send"):
                 self.reply(200, self.send_message(self.user(), self.body()))
             elif route == ("GET", "/messages"):
@@ -109,6 +114,19 @@ class Handler(BaseHTTPRequestHandler):
             db.execute("INSERT INTO tokens VALUES(?,?)", (token, name))
             db.commit()
         return {"name": name, "token": token}
+
+    def profile(self, me):
+        with lock:
+            row = db.execute("SELECT phone,bio,birthday FROM profiles WHERE name=?", (me,)).fetchone()
+        return dict(zip(("phone", "bio", "birthday"), row or ("", "", "")))
+
+    def save_profile(self, me, data):
+        limits = {"phone": 24, "bio": 300, "birthday": 24}
+        values = [str(data.get(key, "")).strip()[:size] for key, size in limits.items()]
+        with lock:
+            db.execute("INSERT OR REPLACE INTO profiles VALUES(?,?,?,?)", (me, *values))
+            db.commit()
+        return self.profile(me)
 
     def send_message(self, me, data):
         to = str(data.get("to", ""))
