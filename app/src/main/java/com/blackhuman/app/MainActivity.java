@@ -48,7 +48,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
     private LinearLayout chatList;
     private ScrollView chatScroll;
     private Ui ui_;
-    private int tab;                     // 0 чаты, 1 контакты, 2 настройки
+    private int tab;                     // 0 чаты, 1 контакты, 2 настройки, 3 профиль
     private LinearLayout rows;           // список на главном экране
     private RubberDock dock;
     private View scrim;                  // закрывает карточку панели по нажатию мимо
@@ -177,11 +177,11 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout header = row();
         header.setPadding(ui_.dp(16), ui_.dp(14), ui_.dp(12), ui_.dp(10));
         header.addView(ui_.avatar(name, 48, false));
-        String heading = tab == 0 ? "BlackHuman" : tab == 1 ? "Контакты" : "Настройки";
+        String heading = new String[]{"BlackHuman", "Контакты", "Настройки", "Профиль"}[tab];
         TextView title = ui_.text(heading, 24, ui_.text, ui_.heavy);
         title.setPadding(ui_.dp(14), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        if (tab != 2) {
+        if (tab < 2) {
             header.addView(ui_.icon(R.drawable.ic_search, ui_.text, 10, 0), square(46));
             header.getChildAt(header.getChildCount() - 1).setOnClickListener(v -> searchDialog());
         }
@@ -215,6 +215,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
         body.addView(scroll);
         if (tab == 2) {
             settings(content);
+        } else if (tab == 3) {
+            profile(content);
         } else {
             rows = content;
             fillRows();
@@ -236,7 +238,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
         scrim.setOnClickListener(v -> dock.collapse());
         layers.addView(scrim);
         if (dock == null) {
-            int[] icons = {R.drawable.ic_chat, R.drawable.ic_people, R.drawable.ic_settings};
+            int[] icons = {R.drawable.ic_chat, R.drawable.ic_people, R.drawable.ic_settings,
+                    R.drawable.ic_person};
             dock = new RubberDock(this, ui_, icons, tab, this);
         } else if (dock.getParent() != null) {
             ((ViewGroup) dock.getParent()).removeView(dock);
@@ -263,8 +266,20 @@ public class MainActivity extends Activity implements RubberDock.Host {
     @Override
     public void fillCard(int index, LinearLayout card) {
         if (index == 2) {
-            card.addView(ui_.text(name, 18, ui_.text, ui_.heavy));
+            card.addView(ui_.text("Настройки", 17, ui_.text, ui_.heavy));
             card.addView(oneLine(ui_.text(server, 13, ui_.muted, ui_.regular)));
+            TextView theme = ui_.text("Тема как в телефоне", 13, ui_.muted, ui_.regular);
+            theme.setPadding(0, ui_.dp(6), 0, ui_.dp(8));
+            card.addView(theme);
+            return;
+        }
+        if (index == 3) {
+            LinearLayout me = row();
+            me.addView(ui_.avatar(name, 52, false));
+            TextView label = oneLine(ui_.text(name, 18, ui_.text, ui_.heavy));
+            label.setPadding(ui_.dp(14), 0, 0, 0);
+            me.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            card.addView(me);
             card.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> logout()), spaced(48, 14));
             return;
         }
@@ -380,9 +395,19 @@ public class MainActivity extends Activity implements RubberDock.Host {
     }
 
     private void settings(LinearLayout content) {
-        content.addView(info("Аккаунт", name), spaced(-2, 8));
         content.addView(info("Сервер", server), spaced(-2, 8));
         content.addView(info("Тема", "как в настройках телефона"), spaced(-2, 8));
+    }
+
+    private void profile(LinearLayout content) {
+        LinearLayout.LayoutParams p = margins(-2, -2, 0, 24, 0, 0);
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(ui_.avatar(name, 112, false), p);
+        TextView title = ui_.text(name, 26, ui_.text, ui_.heavy);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, ui_.dp(14), 0, ui_.dp(16));
+        content.addView(title);
+        content.addView(info("Имя пользователя", name), spaced(-2, 8));
         content.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> logout()), spaced(54, 16));
     }
 
