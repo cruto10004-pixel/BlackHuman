@@ -252,7 +252,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
 
     @Override
     public void onTab(int index) {
-        openTab(index);
+        if (token != null) openTab(index);
     }
 
     @Override

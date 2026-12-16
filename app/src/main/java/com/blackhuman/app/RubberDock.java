@@ -182,6 +182,7 @@ final class RubberDock extends FrameLayout {
         float[] lead = drag ? new float[]{1100, 56} : new float[]{640, 38};
         float[] trail = drag ? new float[]{320, 26} : new float[]{150, 16};
         float[] l = direction > 0 ? trail : lead, r = direction > 0 ? lead : trail;
+        if (direction == 0) l = r = new float[]{600, 44};   // на месте: края равноправны
         left.tune(l[0], l[1]);
         right.tune(r[0], r[1]);
         left.t = c - TAB_W / 2f;
@@ -297,12 +298,16 @@ final class RubberDock extends FrameLayout {
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
-                    int index = Math.round((x - TAB_W / 2f) / (TAB_W + GAP) + (dragging ? direction * 0.18f : 0));
+                    boolean wasDragging = dragging;
+                    dragging = false;
+                    int index = Math.round((x - TAB_W / 2f) / (TAB_W + GAP) + (wasDragging ? direction * 0.18f : 0));
                     index = Math.max(0, Math.min(count - 1, index));
                     if (index != active) {
                         RubberDock.this.select(index);
-                        host.onTab(index);
-                    } else if (dragging) {
+                        // экран перестраиваем после обработки касания, иначе Android пришлёт отмену
+                        int chosen = index;
+                        post(() -> host.onTab(chosen));
+                    } else if (wasDragging) {
                         moveTo(center(active), 0, false);
                         start();
                     } else if (expanded) {
@@ -313,8 +318,11 @@ final class RubberDock extends FrameLayout {
                     performClick();
                     return true;
                 case MotionEvent.ACTION_CANCEL:
-                    moveTo(center(active), 0, false);
-                    start();
+                    if (dragging) {
+                        dragging = false;
+                        moveTo(center(active), 0, false);
+                        start();
+                    }
                     return true;
                 default:
                     return false;
