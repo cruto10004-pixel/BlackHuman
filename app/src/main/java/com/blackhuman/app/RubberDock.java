@@ -28,6 +28,7 @@ final class RubberDock extends FrameLayout {
     }
 
     private static final int TAB_W = 64, TAB_H = 56, GAP = 4;
+    private static final int SIDE = 6;   // поля по бокам значков, чтобы пилюле было куда качнуться
 
     private static final class Spring {
         float x, v, t, k, c;
@@ -94,7 +95,7 @@ final class RubberDock extends FrameLayout {
         card.setVisibility(INVISIBLE);
         addView(card, new LayoutParams(cardWidth(), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         tabs = new Tabs(context);
-        LayoutParams p = new LayoutParams(ui.dp(tabsWidth), ui.dp(TAB_H), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        LayoutParams p = new LayoutParams(ui.dp(tabsWidth + 2 * SIDE), ui.dp(TAB_H), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         p.bottomMargin = ui.dp(6);
         addView(tabs, p);
     }
@@ -236,7 +237,12 @@ final class RubberDock extends FrameLayout {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float l = Math.min(left.x, right.x), r = Math.max(left.x, right.x);
+            canvas.translate(ui.dp(SIDE), 0);
+            // пружина проскакивает цель: у стенки края останавливаются, форма остаётся круглой
+            float min = -2, max = tabsWidth + 2;
+            float l = Math.max(min, Math.min(left.x, right.x));
+            float r = Math.min(max, Math.max(left.x, right.x));
+            l = Math.min(l, max - 24);
             float w = Math.max(r - l, 24);
             // чем длиннее пилюля, тем она тоньше
             float h = TAB_H * Math.max(0.66f, Math.min(1.1f, (float) (1 / Math.sqrt(w / TAB_W))));
@@ -272,7 +278,7 @@ final class RubberDock extends FrameLayout {
             float raw = e.getRawX();
             int[] at = new int[2];
             getLocationOnScreen(at);
-            float x = (raw - at[0]) / density;
+            float x = (raw - at[0]) / density - SIDE;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = raw;
