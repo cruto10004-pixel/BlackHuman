@@ -13,6 +13,13 @@ android {
         versionCode 2
         versionName "0.2"
     }
+    signingConfigs {
+        debug {
+            // в CI ключ лежит в корне проекта, локально используется стандартный
+            def key = rootProject.file("debug.keystore")
+            if (key.exists()) storeFile key
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
