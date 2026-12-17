@@ -48,6 +48,9 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity implements RubberDock.Host {
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService io = Executors.newSingleThreadExecutor();
+    final ExecutorService side = Executors.newCachedThreadPool();   // запросы к другим аккаунтам, не мешают основным
+    boolean usersLoaded;         // список пользователей получен с сервера или взят из кэша
+    Runnable usersChanged;       // поиск ждёт список пользователей
     final List<JSONObject> messages = new ArrayList<>();
 
     SharedPreferences prefs;
@@ -104,6 +107,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         if (token == null) {
             showLogin();
         } else {
+            loadUsersCache();
             startPolling();
             storeAccount(true);
             showMain();
@@ -131,8 +135,6 @@ public class MainActivity extends Activity implements RubberDock.Host {
 
     void loadUsers() {
         run(() -> Api.call(server, "/users", token, null), result -> {
-            adoptName(result.optString("me"));
-            applyRenames(result.optJSONArray("renames"));
             users.clear();
             online.clear();
             names.clear();
@@ -145,10 +147,57 @@ public class MainActivity extends Activity implements RubberDock.Host {
             for (int i = 0; i < all.length(); i++) users.add(all.getString(i));
             JSONArray on = result.optJSONArray("online");
             for (int i = 0; on != null && i < on.length(); i++) online.add(on.getString(i));
+            usersLoaded = true;
+            saveUsersCache();
+            try {
+                adoptName(result.optString("me"));
+                applyRenames(result.optJSONArray("renames"));
+            } catch (RuntimeException e) {
+                // сбой в переименованиях не должен оставлять список пустым
+            }
             fillRows();
+            if (usersChanged != null) usersChanged.run();
             if (peer == null && dock != null) dock.refreshCard(false);
             if (peer != null) status.setText(online.contains(peer) ? "в сети" : "не в сети");
         });
+    }
+
+    String usersKey() {
+        return "users:" + server + ":" + name;
+    }
+
+    /** Запоминаем список, чтобы после смены аккаунта экран не пустел, пока идёт запрос. */
+    void saveUsersCache() {
+        try {
+            JSONObject cache = new JSONObject().put("users", new JSONArray(users));
+            JSONObject shown = new JSONObject();
+            for (Map.Entry<String, String> e : names.entrySet()) shown.put(e.getKey(), e.getValue());
+            prefs.edit().putString(usersKey(), cache.put("names", shown).toString()).apply();
+        } catch (JSONException ignored) {
+            // кэш необязателен
+        }
+    }
+
+    void loadUsersCache() {
+        users.clear();
+        online.clear();
+        names.clear();
+        usersLoaded = false;
+        try {
+            JSONObject cache = new JSONObject(prefs.getString(usersKey(), "{}"));
+            JSONArray all = cache.optJSONArray("users");
+            if (all == null) return;
+            for (int i = 0; i < all.length(); i++) users.add(all.getString(i));
+            JSONObject shown = cache.optJSONObject("names");
+            for (java.util.Iterator<String> it = shown == null ? null : shown.keys(); it != null && it.hasNext(); ) {
+                String key = it.next();
+                names.put(key, shown.optString(key));
+            }
+            usersLoaded = true;
+        } catch (JSONException ignored) {
+            users.clear();
+            names.clear();
+        }
     }
 
     @Override
@@ -156,6 +205,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         closePopup();
         session++;
         io.shutdown();
+        side.shutdown();
         super.onDestroy();
     }
 
@@ -400,7 +450,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
             list.sort((a, b) -> Long.compare(idOf(lastWith(b)), idOf(lastWith(a))));
         }
         if (list.isEmpty()) {
-            TextView empty = ui_.text("Пока никого.\nЗарегистрируй второго пользователя.", 15, ui_.muted, ui_.regular);
+            TextView empty = ui_.text(usersLoaded ? "Пока никого.\nЗарегистрируй второго пользователя." : "Загрузка…",
+                    15, ui_.muted, ui_.regular);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(0, ui_.dp(80), 0, 0);
             rows.addView(empty);
@@ -858,6 +909,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
         messages.clear();
         users.clear();
         online.clear();
+        usersLoaded = false;
+        usersChanged = null;
     }
 
     void switchTo(JSONObject account) {
@@ -867,6 +920,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         token = account.optString("token");
         prefs.edit().putString("server", server).putString("name", name).putString("token", token).apply();
         tab = 0;
+        loadUsersCache();
         startPolling();
         enter = Motion.Enter.ACCOUNT;
         showMain();
@@ -907,7 +961,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
                 Motion.cascade(item, shown++);
             }
             if (shown == 0) {
-                TextView empty = ui_.text("Никого не нашлось", 14, ui_.muted, ui_.regular);
+                TextView empty = ui_.text(usersLoaded ? "Никого не нашлось" : "Загрузка списка…", 14, ui_.muted, ui_.regular);
                 empty.setPadding(ui_.dp(6), ui_.dp(12), 0, ui_.dp(4));
                 found.addView(empty);
             }
@@ -927,6 +981,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
             }
         });
         update.run();
+        usersChanged = update;
+        if (!usersLoaded) loadUsers();
         search.show();
         query.requestFocus();
         query.postDelayed(() -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
@@ -1124,6 +1180,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
                             .putString("token", token).apply();
                     tab = 0;
                     storeAccount(true);
+                    loadUsersCache();
                     startPolling();
                     enter = Motion.Enter.WELCOME;
                     showMain();
@@ -1161,6 +1218,26 @@ public class MainActivity extends Activity implements RubberDock.Host {
                     if (isExpired(e)) logout();
                     toast(e instanceof Api.ApiException ? e.getMessage() : "Нет связи с сервером");
                 });
+            }
+        });
+    }
+
+    /** Запрос не к текущему аккаунту: идёт в своём потоке и молча игнорирует ошибки. */
+    void runSide(Task task, Done done) {
+        int started = session;
+        side.execute(() -> {
+            try {
+                JSONObject result = task.run();
+                ui.post(() -> {
+                    if (started != session || isDestroyed()) return;
+                    try {
+                        done.accept(result);
+                    } catch (Exception ignored) {
+                        // счётчик необязателен
+                    }
+                });
+            } catch (Exception ignored) {
+                // чужой сервер недоступен
             }
         });
     }

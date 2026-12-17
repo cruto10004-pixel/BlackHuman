@@ -202,7 +202,7 @@ final class AccountScreens {
         content.addView(item);
 
         // сколько непрочитанных у другого аккаунта
-        app.run(() -> {
+        app.runSide(() -> {
             JSONObject result = new JSONObject().put("count", 0);
             try {
                 JSONArray all = Api.call(account.optString("server"), "/messages?peek=1&after=0",
