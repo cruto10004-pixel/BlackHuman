@@ -7,6 +7,15 @@ from urllib.parse import parse_qs, urlparse
 lock = threading.Condition()
 db = None
 seen = {}  # имя -> время последнего запроса, для статуса «в сети»
+auto_sent = {}  # (кто ответил, кому) -> когда, чтобы автоответ не повторялся постоянно
+AUTO_PAUSE = 3600
+
+# поле профиля -> (максимальная длина, значение по умолчанию)
+FIELDS = {
+    "first": (32, ""), "last": (32, ""), "phone": (24, ""), "bio": (300, ""), "birthday": (24, ""),
+    "see_phone": (6, "nobody"), "see_bio": (6, "all"), "see_birthday": (6, "all"),
+    "channel": (48, ""), "auto_on": (1, ""), "auto_text": (300, ""),
+}
 
 
 def init_db(path):
@@ -19,7 +28,33 @@ def init_db(path):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sender TEXT, recipient TEXT, text TEXT, time INTEGER);
         CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, phone TEXT, bio TEXT, birthday TEXT);
+        CREATE TABLE IF NOT EXISTS posts(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, text TEXT, time INTEGER);
+        CREATE TABLE IF NOT EXISTS renames(id INTEGER PRIMARY KEY AUTOINCREMENT, old TEXT, new TEXT);
     """)
+    # база от прошлой версии: добавляем недостающие столбцы, данные сохраняются
+    have = {row[1] for row in db.execute("PRAGMA table_info(profiles)")}
+    for field in FIELDS:
+        if field not in have:
+            db.execute(f"ALTER TABLE profiles ADD COLUMN {field} TEXT")
+    db.commit()
+    seen.clear()
+    auto_sent.clear()
+
+
+def read_profile(name):
+    """Вызывать под lock."""
+    row = db.execute(f"SELECT {','.join(FIELDS)} FROM profiles WHERE name=?", (name,)).fetchone()
+    return {key: (row[i] if row and row[i] is not None else FIELDS[key][1]) for i, key in enumerate(FIELDS)}
+
+
+def display_name(name, first, last):
+    return f"{first or ''} {last or ''}".strip() or name
+
+
+def check_name(name):
+    if not (2 <= len(name) <= 24 and name.replace("_", "").isalnum()):
+        raise ApiError(400, "имя: 2-24 буквы, цифры или _")
 
 
 def pw_hash(password, salt):
@@ -58,13 +93,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise ApiError(400, "неверный запрос")
 
-    def user(self):
+    def user(self, touch=True):
         token = self.headers.get("Authorization", "").removeprefix("Bearer ")
         with lock:
             row = db.execute("SELECT name FROM tokens WHERE token=?", (token,)).fetchone()
         if not row:
             raise ApiError(401, "нужно войти заново")
-        seen[row[0]] = time.monotonic()
+        if touch:
+            seen[row[0]] = time.monotonic()
         return row[0]
 
     def handle_api(self, method):
@@ -74,13 +110,7 @@ class Handler(BaseHTTPRequestHandler):
             if route in (("POST", "/register"), ("POST", "/login")):
                 self.reply(200, self.auth(url.path == "/register", self.body()))
             elif route == ("GET", "/users"):
-                me = self.user()
-                with lock:
-                    rows = db.execute("SELECT name FROM users WHERE name!=? ORDER BY name", (me,)).fetchall()
-                names = [r[0] for r in rows]
-                now = time.monotonic()
-                online = [n for n in names if now - seen.get(n, -1000) < 40]
-                self.reply(200, {"users": names, "online": online})
+                self.reply(200, self.users(self.user()))
             elif route == ("GET", "/profile"):
                 self.reply(200, self.profile(self.user()))
             elif route == ("POST", "/profile"):
@@ -88,7 +118,19 @@ class Handler(BaseHTTPRequestHandler):
             elif route == ("POST", "/send"):
                 self.reply(200, self.send_message(self.user(), self.body()))
             elif route == ("GET", "/messages"):
-                self.reply(200, self.messages(self.user(), parse_qs(url.query)))
+                query = parse_qs(url.query)
+                # peek: счётчик для другого аккаунта, он не должен выглядеть «в сети»
+                self.reply(200, self.messages(self.user(touch="peek" not in query), query))
+            elif route == ("POST", "/username"):
+                self.reply(200, self.rename(self.user(), self.body()))
+            elif route == ("GET", "/user"):
+                self.user()
+                self.reply(200, self.public_profile(parse_qs(url.query).get("name", [""])[0]))
+            elif route == ("GET", "/channel"):
+                self.user()
+                self.reply(200, self.channel(parse_qs(url.query).get("owner", [""])[0]))
+            elif route == ("POST", "/post"):
+                self.reply(200, self.post(self.user(), self.body()))
             else:
                 raise ApiError(404, "не найдено")
         except ApiError as e:
@@ -97,8 +139,7 @@ class Handler(BaseHTTPRequestHandler):
     def auth(self, register, data):
         name = str(data.get("name", "")).strip().lower()
         password = str(data.get("password", ""))
-        if not (2 <= len(name) <= 24 and name.replace("_", "").isalnum()):
-            raise ApiError(400, "имя: 2-24 буквы, цифры или _")
+        check_name(name)
         if len(password) < 6:
             raise ApiError(400, "пароль: минимум 6 символов")
         with lock:
@@ -115,18 +156,80 @@ class Handler(BaseHTTPRequestHandler):
             db.commit()
         return {"name": name, "token": token}
 
+    def users(self, me):
+        with lock:
+            rows = db.execute("SELECT u.name, p.first, p.last FROM users u LEFT JOIN profiles p "
+                              "ON p.name=u.name WHERE u.name!=? ORDER BY u.name", (me,)).fetchall()
+            renames = db.execute("SELECT id,old,new FROM renames ORDER BY id").fetchall()
+        now = time.monotonic()
+        return {"me": me,
+                "users": [r[0] for r in rows],
+                "names": {r[0]: display_name(*r) for r in rows},
+                "online": [r[0] for r in rows if now - seen.get(r[0], -1000) < 40],
+                "renames": [list(r) for r in renames]}
+
     def profile(self, me):
         with lock:
-            row = db.execute("SELECT phone,bio,birthday FROM profiles WHERE name=?", (me,)).fetchone()
-        return dict(zip(("phone", "bio", "birthday"), row or ("", "", "")))
+            return read_profile(me)
 
     def save_profile(self, me, data):
-        limits = {"phone": 24, "bio": 300, "birthday": 24}
-        values = [str(data.get(key, "")).strip()[:size] for key, size in limits.items()]
+        """Меняются только присланные поля."""
         with lock:
-            db.execute("INSERT OR REPLACE INTO profiles VALUES(?,?,?,?)", (me, *values))
+            values = read_profile(me)
+            for key, (size, default) in FIELDS.items():
+                if key in data:
+                    values[key] = str(data[key]).strip()[:size]
+                    if key.startswith("see_") and values[key] not in ("all", "nobody"):
+                        raise ApiError(400, "неверное значение видимости")
+            marks = ",".join("?" * (len(FIELDS) + 1))
+            db.execute(f"INSERT OR REPLACE INTO profiles(name,{','.join(FIELDS)}) VALUES({marks})",
+                       (me, *values.values()))
             db.commit()
-        return self.profile(me)
+        return values
+
+    def public_profile(self, name):
+        with lock:
+            if not db.execute("SELECT 1 FROM users WHERE name=?", (name,)).fetchone():
+                raise ApiError(404, "нет такого пользователя")
+            p = read_profile(name)
+        result = {"name": name, "display": display_name(name, p["first"], p["last"]), "channel": p["channel"]}
+        for key in ("phone", "bio", "birthday"):
+            result[key] = p[key] if p["see_" + key] == "all" else ""
+        return result
+
+    def rename(self, me, data):
+        new = str(data.get("name", "")).strip().lower()
+        check_name(new)
+        if new == me:
+            return {"name": me}
+        with lock:
+            if db.execute("SELECT 1 FROM users WHERE name=?", (new,)).fetchone():
+                raise ApiError(409, "имя уже занято")
+            with db:  # всё или ничего
+                for table, column in (("users", "name"), ("tokens", "name"), ("profiles", "name"),
+                                      ("messages", "sender"), ("messages", "recipient"), ("posts", "owner")):
+                    db.execute(f"UPDATE {table} SET {column}=? WHERE {column}=?", (new, me))
+                db.execute("INSERT INTO renames(old,new) VALUES(?,?)", (me, new))
+            seen[new] = seen.pop(me, time.monotonic())
+        return {"name": new}
+
+    def channel(self, owner):
+        with lock:
+            title = read_profile(owner)["channel"]
+            rows = db.execute("SELECT id,text,time FROM posts WHERE owner=? ORDER BY id DESC LIMIT 100",
+                              (owner,)).fetchall() if title else []
+        return {"title": title, "posts": [dict(zip(("id", "text", "time"), r)) for r in rows]}
+
+    def post(self, me, data):
+        text = str(data.get("text", "")).strip()
+        if not 0 < len(text) <= 2000:
+            raise ApiError(400, "запись: 1-2000 символов")
+        with lock:
+            if not read_profile(me)["channel"]:
+                raise ApiError(400, "сначала создай канал")
+            cur = db.execute("INSERT INTO posts(owner,text,time) VALUES(?,?,?)", (me, text, int(time.time())))
+            db.commit()
+        return {"id": cur.lastrowid}
 
     def send_message(self, me, data):
         to = str(data.get("to", ""))
@@ -138,9 +241,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "нет такого пользователя")
             cur = db.execute("INSERT INTO messages(sender,recipient,text,time) VALUES(?,?,?,?)",
                              (me, to, text, int(time.time())))
+            self.auto_reply(to, me)
             db.commit()
             lock.notify_all()
         return {"id": cur.lastrowid}
+
+    def auto_reply(self, owner, to):
+        """Вызывать под lock. Ответ вставляется напрямую, поэтому два автоответчика не зациклятся."""
+        p = read_profile(owner)
+        now = time.monotonic()
+        if owner == to or p["auto_on"] != "1" or not p["auto_text"]:
+            return
+        if now - auto_sent.get((owner, to), -AUTO_PAUSE) < AUTO_PAUSE:
+            return
+        auto_sent[(owner, to)] = now
+        db.execute("INSERT INTO messages(sender,recipient,text,time) VALUES(?,?,?,?)",
+                   (owner, to, "🤖 " + p["auto_text"], int(time.time())))
 
     def messages(self, me, query):
         """Long polling: ждём новые сообщения до wait секунд."""
