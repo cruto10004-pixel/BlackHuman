@@ -4,6 +4,10 @@ import android.animation.Keyframe;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.HorizontalScrollView;
+import android.widget.ScrollView;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 
@@ -24,6 +28,7 @@ final class Motion {
 
     static void play(View v, Icon kind) {
         float d = v.getResources().getDisplayMetrics().density;
+        unclip(v);
         switch (kind) {
             case SHUTTER:
                 run(v, 260, keys("scaleX", 1, .6f, 1.12f, 1), keys("scaleY", 1, .6f, 1.12f, 1),
@@ -92,33 +97,54 @@ final class Motion {
         }
     }
 
+    /**
+     * Увеличенный или сдвинутый значок выходит за свою рамку. Без этого родитель срезает
+     * ему бока и круг выглядит квадратным. Списки с прокруткой не трогаем.
+     */
+    private static void unclip(View v) {
+        ViewParent parent = v.getParent();
+        for (int level = 0; level < 4 && parent instanceof ViewGroup; level++) {
+            if (parent instanceof ScrollView || parent instanceof HorizontalScrollView) return;
+            ViewGroup group = (ViewGroup) parent;
+            group.setClipChildren(false);
+            group.setClipToPadding(false);
+            parent = group.getParent();
+        }
+    }
+
+    /** -1: новая страница приходит слева, 1: справа, 0: переход без пролистывания. */
+    static int direction(Enter kind) {
+        if (kind == Enter.TAB_RIGHT || kind == Enter.CHAT) return 1;
+        if (kind == Enter.TAB_LEFT || kind == Enter.BACK) return -1;
+        return 0;
+    }
+
+    /** Обе страницы едут вместе: старая уходит в сторону, новая занимает её место. */
+    static void slide(View incoming, View outgoing, int direction) {
+        float w = incoming.getResources().getDisplayMetrics().widthPixels;
+        float from = outgoing.getTranslationX();
+        outgoing.animate().cancel();
+        incoming.setTranslationX(from + direction * w);
+        incoming.animate().translationX(0).setDuration(340).setInterpolator(new DecelerateInterpolator(1.8f));
+        outgoing.animate().translationX(-direction * w).setStartDelay(0).setDuration(340)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .withEndAction(() -> {
+                    ViewGroup parent = (ViewGroup) outgoing.getParent();
+                    if (parent != null) parent.removeView(outgoing);
+                });
+    }
+
     /** Появление экрана после перехода. */
     static void enter(View v, Enter kind) {
         float d = v.getResources().getDisplayMetrics().density;
-        float w = v.getResources().getDisplayMetrics().widthPixels;
         long time = 320;
         switch (kind) {
             case NONE:
-                return;
             case TAB_LEFT:
-                v.setTranslationX(-48 * d);
-                v.setAlpha(0);
-                break;
             case TAB_RIGHT:
-                v.setTranslationX(48 * d);
-                v.setAlpha(0);
-                break;
             case CHAT:
-                v.setTranslationX(w * .7f);
-                v.setAlpha(.3f);
-                time = 360;
-                break;
             case BACK:
-                v.setTranslationX(-w * .25f);
-                v.setScaleX(.96f);
-                v.setScaleY(.96f);
-                v.setAlpha(.4f);
-                break;
+                return;   // эти переходы делает slide()
             case WELCOME:
                 v.setScaleX(1.12f);
                 v.setScaleY(1.12f);

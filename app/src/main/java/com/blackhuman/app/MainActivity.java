@@ -60,6 +60,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
     private Motion.Enter enter = Motion.Enter.NONE;   // как показать следующий экран
     private boolean cascade;             // выезжают ли строки списка при показе
     private Popup popup;                 // открытое окно
+    private View page;                   // текущая страница без нижней панели
     private View banner;                 // всплывающее сообщение
     private boolean waiting;             // ждём конца анимации перед действием
     private LinearLayout rows;           // список на главном экране
@@ -183,6 +184,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
                 v -> act(v, Motion.Icon.PULSE,
                 () -> auth("/register", serverInput, nameInput, passInput))), spaced(56, 10));
         setContentView(root);
+        page = root;
         Motion.enter(root, takeEnter());
     }
 
@@ -191,7 +193,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         peer = null;
         chatList = null;
         rows = null;
-        cascade = enter != Motion.Enter.NONE;
+        cascade = enter != Motion.Enter.NONE && Motion.direction(enter) == 0;
         LinearLayout root = screen();
 
         TextView barTitle = ui_.text(tab == 2 ? "Настройки" : name, 19, ui_.text, ui_.heavy);
@@ -277,10 +279,9 @@ public class MainActivity extends Activity implements RubberDock.Host {
         scrim.setVisibility(dock.isExpanded() ? View.VISIBLE : View.GONE);
         layers.addView(dock, dock.dockParams());
         dock.select(tab);
-        setContentView(layers);
         Motion.Enter how = takeEnter();
-        Motion.enter(root, how);
-        if (how != Motion.Enter.NONE && tab >= 2) {
+        present(layers, root, how);
+        if (how != Motion.Enter.NONE && Motion.direction(how) == 0 && tab >= 2) {
             for (int i = 0; i < content.getChildCount(); i++) Motion.cascade(content.getChildAt(i), i);
         }
         loadUsers();
@@ -801,6 +802,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
     private void forgetScreenState() {
         closePopup();
         waiting = false;
+        page = null;
         session++;
         token = null;
         dock = null;
@@ -959,8 +961,9 @@ public class MainActivity extends Activity implements RubberDock.Host {
         });
         bar.addView(send, square(50));
         root.addView(bar, margins(-1, -2, 10, 4, 10, 10));
-        setContentView(root);
-        Motion.enter(root, takeEnter());
+        FrameLayout layers = new FrameLayout(this);
+        layers.addView(root);
+        present(layers, root, takeEnter());
 
         for (JSONObject m : messages) addBubble(m, false);
         loadUsers();
@@ -1248,6 +1251,21 @@ public class MainActivity extends Activity implements RubberDock.Host {
         Motion.Enter how = enter;
         enter = Motion.Enter.NONE;
         return how;
+    }
+
+    /** Показывает новую страницу, при переходе в сторону старая уезжает вместе с ней. */
+    private void present(FrameLayout frame, View next, Motion.Enter how) {
+        View old = page;
+        int direction = Motion.direction(how);
+        boolean slide = direction != 0 && old != null && old.getParent() != null;
+        if (slide) {
+            ((ViewGroup) old.getParent()).removeView(old);
+            frame.addView(old, 0);
+        }
+        setContentView(frame);
+        page = next;
+        if (slide) Motion.slide(next, old, direction);
+        else Motion.enter(next, how);
     }
 
     private void openChat(String user) {
