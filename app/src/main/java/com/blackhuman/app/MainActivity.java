@@ -1,7 +1,12 @@
 package com.blackhuman.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import android.view.WindowInsets;
+import android.view.animation.OvershootInterpolator;
+import android.view.inputmethod.InputMethodManager;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
@@ -23,7 +28,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -53,6 +57,11 @@ public class MainActivity extends Activity implements RubberDock.Host {
     private Ui ui_;
     private int tab;                     // 0 чаты, 1 контакты, 2 настройки, 3 профиль
     private JSONObject profile = new JSONObject();
+    private Motion.Enter enter = Motion.Enter.NONE;   // как показать следующий экран
+    private boolean cascade;             // выезжают ли строки списка при показе
+    private Popup popup;                 // открытое окно
+    private View banner;                 // всплывающее сообщение
+    private boolean waiting;             // ждём конца анимации перед действием
     private LinearLayout rows;           // список на главном экране
     private RubberDock dock;
     private View scrim;                  // закрывает карточку панели по нажатию мимо
@@ -130,6 +139,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
 
     @Override
     protected void onDestroy() {
+        closePopup();
         session++;
         io.shutdown();
         super.onDestroy();
@@ -138,7 +148,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
     @Override
     public void onBackPressed() {
         if (peer == null && dock != null && dock.isExpanded()) dock.collapse();
-        else if (peer != null) showMain();
+        else if (peer != null) closeChat();
         else if (token != null && tab != 0) openTab(0);
         else if (token == null && !accounts().isEmpty()) switchTo(accounts().get(accounts().size() - 1));
         else super.onBackPressed();
@@ -167,10 +177,13 @@ public class MainActivity extends Activity implements RubberDock.Host {
         EditText nameInput = field(root, "Имя", name, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         EditText passInput = field(root, "Пароль", "", InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(wideButton("Войти", ui_.accent, Color.WHITE,
-                v -> auth("/login", serverInput, nameInput, passInput)), spaced(56, 8));
+                v -> act(v, Motion.Icon.RUBBER,
+                () -> auth("/login", serverInput, nameInput, passInput))), spaced(56, 8));
         root.addView(wideButton("Регистрация", ui_.chip, ui_.text,
-                v -> auth("/register", serverInput, nameInput, passInput)), spaced(56, 10));
+                v -> act(v, Motion.Icon.PULSE,
+                () -> auth("/register", serverInput, nameInput, passInput))), spaced(56, 10));
         setContentView(root);
+        Motion.enter(root, takeEnter());
     }
 
     /** Главный экран: вкладки «Чаты», «Контакты», «Настройки». */
@@ -178,6 +191,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         peer = null;
         chatList = null;
         rows = null;
+        cascade = enter != Motion.Enter.NONE;
         LinearLayout root = screen();
 
         TextView barTitle = ui_.text(tab == 2 ? "Настройки" : name, 19, ui_.text, ui_.heavy);
@@ -191,7 +205,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         if (tab < 2) {
             header.addView(ui_.icon(R.drawable.ic_search, ui_.text, 10, 0), square(46));
-            header.getChildAt(header.getChildCount() - 1).setOnClickListener(v -> searchDialog());
+            header.getChildAt(header.getChildCount() - 1).setOnClickListener(v -> act(v, Motion.Icon.LOOK, this::searchDialog));
         }
         if (tab < 2) root.addView(header);
 
@@ -203,7 +217,10 @@ public class MainActivity extends Activity implements RubberDock.Host {
                 TextView chip = ui_.text(labels[i], 13, i == 0 ? Color.WHITE : ui_.muted, ui_.bold);
                 chip.setPadding(ui_.dp(16), ui_.dp(9), ui_.dp(16), ui_.dp(9));
                 chip.setBackground(ui_.pressable(i == 0 ? ui_.accent : ui_.card, 20));
-                if (i > 1) chip.setOnClickListener(v -> soon());
+                if (i > 1) chip.setOnClickListener(v -> {
+                    Motion.play(v, Motion.Icon.RUBBER);
+                    soon();
+                });
                 LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
                 p.rightMargin = ui_.dp(8);
                 chips.addView(chip, p);
@@ -232,7 +249,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         if (tab == 0) {
             ImageView fab = ui_.icon(R.drawable.ic_edit, Color.WHITE, 18, ui_.accent);
             fab.setElevation(ui_.dp(6));
-            fab.setOnClickListener(v -> openTab(1));
+            fab.setOnClickListener(v -> then(v, Motion.Icon.SPIN, 220, () -> openTab(1)));
             FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui_.dp(62), ui_.dp(62),
                     Gravity.BOTTOM | Gravity.END);
             p.setMargins(0, 0, ui_.dp(18), ui_.dp(92));
@@ -261,6 +278,11 @@ public class MainActivity extends Activity implements RubberDock.Host {
         layers.addView(dock, dock.dockParams());
         dock.select(tab);
         setContentView(layers);
+        Motion.Enter how = takeEnter();
+        Motion.enter(root, how);
+        if (how != Motion.Enter.NONE && tab >= 2) {
+            for (int i = 0; i < content.getChildCount(); i++) Motion.cascade(content.getChildAt(i), i);
+        }
         loadUsers();
         if (tab == 3) loadProfile();
     }
@@ -294,7 +316,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             label.setPadding(ui_.dp(14), 0, 0, 0);
             me.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
             card.addView(me);
-            card.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> logout()), spaced(48, 14));
+            card.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> then(v, Motion.Icon.SQUASH, 240, this::logout)), spaced(48, 14));
             return;
         }
         List<String> list = new ArrayList<>();
@@ -316,7 +338,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             label.setPadding(ui_.dp(12), 0, 0, 0);
             item.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
             if (index == 0) item.addView(ui_.text(String.valueOf(unread(user)), 13, ui_.accent, ui_.heavy));
-            item.setOnClickListener(v -> showChat(user));
+            item.setOnClickListener(v -> openChat(user));
             card.addView(item);
         }
     }
@@ -330,6 +352,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
     }
 
     private void openTab(int index) {
+        if (index != tab) enter = index > tab ? Motion.Enter.TAB_RIGHT : Motion.Enter.TAB_LEFT;
         tab = index;
         showMain();
     }
@@ -363,7 +386,12 @@ public class MainActivity extends Activity implements RubberDock.Host {
             empty.setPadding(0, ui_.dp(80), 0, 0);
             rows.addView(empty);
         }
-        for (String user : list) rows.addView(userRow(user));
+        for (int i = 0; i < list.size(); i++) {
+            View item = userRow(list.get(i));
+            rows.addView(item);
+            if (cascade) Motion.cascade(item, i);
+        }
+        if (!list.isEmpty()) cascade = false;
     }
 
     private static long idOf(JSONObject m) {
@@ -375,7 +403,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout item = row();
         item.setPadding(ui_.dp(10), ui_.dp(9), ui_.dp(10), ui_.dp(9));
         item.setBackground(ui_.pressable(0, 22));
-        item.setOnClickListener(v -> showChat(user));
+        item.setOnClickListener(v -> openChat(user));
         item.addView(ui_.avatar(user, 56, online.contains(user)));
 
         LinearLayout middle = column();
@@ -415,7 +443,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout bar = row();
         bar.setPadding(ui_.dp(12), ui_.dp(10), ui_.dp(12), ui_.dp(6));
         ImageView qr = ui_.icon(R.drawable.ic_qr, ui_.text, 11, ui_.card);
-        qr.setOnClickListener(v -> soon());
+        qr.setOnClickListener(v -> act(v, Motion.Icon.FLIP, this::soon));
         bar.addView(qr, square(46));
         title.setGravity(Gravity.CENTER);
         title.setAlpha(0);
@@ -426,15 +454,11 @@ public class MainActivity extends Activity implements RubberDock.Host {
         actions.setBackground(ui_.round(ui_.card, 24));
         if (withSearch) {
             ImageView search = ui_.icon(R.drawable.ic_search, ui_.text, 11, 0);
-            search.setOnClickListener(v -> searchDialog());
+            search.setOnClickListener(v -> act(v, Motion.Icon.LOOK, this::searchDialog));
             actions.addView(search, square(46));
         }
         ImageView more = ui_.icon(R.drawable.ic_more, ui_.text, 11, 0);
-        more.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setItems(new String[]{"Изменить профиль", "Выйти из аккаунта"}, (d, i) -> {
-                    if (i == 0) editProfile();
-                    else logout();
-                }).show());
+        more.setOnClickListener(v -> act(v, Motion.Icon.QUARTER, this::menu));
         actions.addView(more, square(46));
         bar.addView(actions);
         root.addView(bar);
@@ -445,11 +469,12 @@ public class MainActivity extends Activity implements RubberDock.Host {
         photo.addView(ui_.avatar(name, 108, false));
         if (badge) {
             ImageView add = ui_.icon(R.drawable.ic_plus, Color.WHITE, 5, ui_.accent);
-            add.setOnClickListener(v -> soon());
+            add.setOnClickListener(v -> act(v, Motion.Icon.QUARTER, this::soon));
             photo.addView(add, new FrameLayout.LayoutParams(ui_.dp(34), ui_.dp(34), Gravity.BOTTOM | Gravity.END));
         }
         LinearLayout.LayoutParams p = margins(-2, -2, 0, 4, 0, 0);
         p.gravity = Gravity.CENTER_HORIZONTAL;
+        photo.setOnClickListener(v -> Motion.play(v, Motion.Icon.BOUNCE));
         content.addView(photo, p);
         TextView title = ui_.text(name, 25, ui_.text, ui_.heavy);
         title.setGravity(Gravity.CENTER);
@@ -468,12 +493,17 @@ public class MainActivity extends Activity implements RubberDock.Host {
     }
 
     /** Строка настроек: цветной значок, название и пояснение под ним. */
-    private void option(LinearLayout content, int icon, int color, String title, String subtitle, Runnable action) {
+    private void option(LinearLayout content, int icon, int color, Motion.Icon motion, String title,
+                        String subtitle, Runnable action) {
         LinearLayout item = row();
         item.setPadding(ui_.dp(10), ui_.dp(11), ui_.dp(10), ui_.dp(11));
         item.setBackground(ui_.pressable(0, 20));
-        item.setOnClickListener(v -> action.run());
         ImageView image = new ImageView(this);
+        item.setOnClickListener(v -> {
+            // перед уходом на системный экран даём анимации доиграть
+            if (motion == Motion.Icon.BLINK) then(image, motion, 420, action);
+            else act(image, motion, action);
+        });
         image.setImageResource(icon);
         image.setColorFilter(Color.WHITE);
         image.setPadding(ui_.dp(8), ui_.dp(8), ui_.dp(8), ui_.dp(8));
@@ -494,31 +524,33 @@ public class MainActivity extends Activity implements RubberDock.Host {
         for (JSONObject account : accounts()) {
             String other = account.optString("name");
             if (account.optString("token").equals(token)) continue;
-            accountRow(content, ui_.avatar(other, 38, false), other, v -> switchTo(account));
+            accountRow(content, ui_.avatar(other, 38, false), other,
+                    v -> then(((ViewGroup) v).getChildAt(0), Motion.Icon.FLIP, 240, () -> switchTo(account)));
         }
         ImageView plus = ui_.icon(R.drawable.ic_plus, Color.WHITE, 7, ui_.accent);
         plus.setClickable(false);
         plus.setLayoutParams(square(38));
-        accountRow(content, plus, "Добавить аккаунт", v -> addAccount());
+        accountRow(content, plus, "Добавить аккаунт",
+                v -> then(((ViewGroup) v).getChildAt(0), Motion.Icon.SPIN, 240, this::addAccount));
 
         content.addView(new View(this), new LinearLayout.LayoutParams(1, ui_.dp(10)));
-        option(content, R.drawable.ic_person, 0xFF2196E8, "Аккаунт", "Номер, дата рождения, «О себе»",
+        option(content, R.drawable.ic_person, 0xFF2196E8, Motion.Icon.BOUNCE, "Аккаунт", "Номер, дата рождения, «О себе»",
                 this::editProfile);
-        option(content, R.drawable.ic_chat, 0xFFEC9A1E, "Настройки чатов", "Обои, ночной режим, анимации",
+        option(content, R.drawable.ic_chat, 0xFFEC9A1E, Motion.Icon.WOBBLE, "Настройки чатов", "Обои, ночной режим, анимации",
                 this::soon);
-        option(content, R.drawable.ic_key, 0xFF3DBB4A, "Конфиденциальность", "Время захода, устройства, ключи доступа",
+        option(content, R.drawable.ic_key, 0xFF3DBB4A, Motion.Icon.TURN, "Конфиденциальность", "Время захода, устройства, ключи доступа",
                 this::soon);
-        option(content, R.drawable.ic_sound, 0xFFE9485B, "Уведомления", "Звуки, звонки, счётчик сообщений",
+        option(content, R.drawable.ic_sound, 0xFFE9485B, Motion.Icon.RING, "Уведомления", "Звуки, звонки, счётчик сообщений",
                 this::soon);
-        option(content, R.drawable.ic_data, 0xFF4A6FE8, "Данные и память", "Сервер: " + server,
-                () -> toast("Сообщения хранятся на сервере " + server));
-        option(content, R.drawable.ic_folder, 0xFF2196E8, "Папки с чатами", "Сортировка чатов по папкам",
+        option(content, R.drawable.ic_data, 0xFF4A6FE8, Motion.Icon.SPIN, "Данные и память", "Сервер: " + server,
+                () -> notice("Данные и память", "Сообщения хранятся на сервере\n" + server));
+        option(content, R.drawable.ic_folder, 0xFF2196E8, Motion.Icon.OPEN, "Папки с чатами", "Сортировка чатов по папкам",
                 this::soon);
-        option(content, R.drawable.ic_laptop, 0xFF25AFC9, "Устройства", "Управление активными сеансами",
+        option(content, R.drawable.ic_laptop, 0xFF25AFC9, Motion.Icon.SQUASH, "Устройства", "Управление активными сеансами",
                 this::soon);
-        option(content, R.drawable.ic_battery, 0xFFEC7A26, "Энергосбережение", "Настройки батареи телефона",
+        option(content, R.drawable.ic_battery, 0xFFEC7A26, Motion.Icon.BLINK, "Энергосбережение", "Настройки батареи телефона",
                 () -> startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
-        option(content, R.drawable.ic_globe, 0xFFB266E0, "Язык", "Русский", () -> toast("Пока только русский"));
+        option(content, R.drawable.ic_globe, 0xFFB266E0, Motion.Icon.GLOBE, "Язык", "Русский", () -> toast("Пока только русский"));
     }
 
     private void accountRow(LinearLayout content, View picture, String label, View.OnClickListener click) {
@@ -541,15 +573,15 @@ public class MainActivity extends Activity implements RubberDock.Host {
         profileHead(content, "в сети", false);
 
         LinearLayout tiles = row();
-        tile(tiles, R.drawable.ic_addphoto, "Выбрать фото", v -> soon());
-        tile(tiles, R.drawable.ic_edit, "Изменить", v -> editProfile());
-        tile(tiles, R.drawable.ic_settings, "Настройки", v -> openTab(2));
+        tile(tiles, R.drawable.ic_addphoto, "Выбрать фото", Motion.Icon.SHUTTER, this::soon);
+        tile(tiles, R.drawable.ic_edit, "Изменить", Motion.Icon.TILT, this::editProfile);
+        tile(tiles, R.drawable.ic_settings, "Настройки", Motion.Icon.SPIN, () -> openTab(2));
         content.addView(tiles);
 
         LinearLayout music = row();
         music.setPadding(ui_.dp(14), ui_.dp(7), ui_.dp(14), ui_.dp(7));
         music.setBackground(ui_.pressable(ui_.card, 18));
-        music.setOnClickListener(v -> soon());
+        music.setOnClickListener(v -> act(((ViewGroup) v).getChildAt(0), Motion.Icon.HOP, this::soon));
         ImageView note = new ImageView(this);
         note.setImageResource(R.drawable.ic_music);
         note.setColorFilter(ui_.accent);
@@ -562,7 +594,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         content.addView(music, mp);
 
         content.addView(section("Канал"));
-        option(content, R.drawable.ic_chat, ui_.accent, "Мой канал", "Каналы скоро появятся", this::soon);
+        option(content, R.drawable.ic_chat, ui_.accent, Motion.Icon.HOP, "Мой канал", "Каналы скоро появятся", this::soon);
 
         field(content, profile.optString("phone"), "Телефон");
         field(content, profile.optString("bio"), "О себе");
@@ -570,13 +602,16 @@ public class MainActivity extends Activity implements RubberDock.Host {
         field(content, profile.optString("birthday"), "День рождения");
     }
 
-    private void tile(LinearLayout parent, int icon, String label, View.OnClickListener click) {
+    private void tile(LinearLayout parent, int icon, String label, Motion.Icon motion, Runnable action) {
         LinearLayout tile = column();
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(0, ui_.dp(12), 0, ui_.dp(10));
         tile.setBackground(ui_.pressable(ui_.card, 20));
-        tile.setOnClickListener(click);
         ImageView image = new ImageView(this);
+        tile.setOnClickListener(v -> {
+            if (motion == Motion.Icon.SPIN) then(image, motion, 260, action);
+            else act(image, motion, action);
+        });
         image.setImageResource(icon);
         image.setColorFilter(ui_.accent);
         tile.addView(image, square(26));
@@ -594,7 +629,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout box = column();
         box.setPadding(ui_.dp(14), ui_.dp(10), ui_.dp(14), ui_.dp(10));
         box.setBackground(ui_.pressable(0, 18));
-        box.setOnClickListener(v -> editProfile());
+        box.setOnClickListener(v -> act(v, Motion.Icon.RUBBER, this::editProfile));
         box.addView(ui_.text(value.isEmpty() ? "Не указано" : value, 16,
                 value.isEmpty() ? ui_.muted : ui_.text, ui_.heavy));
         box.addView(ui_.text(label, 13, ui_.muted, ui_.regular));
@@ -609,33 +644,129 @@ public class MainActivity extends Activity implements RubberDock.Host {
         });
     }
 
+    /** Сначала читаем профиль с сервера, чтобы не затереть его пустыми полями. */
     private void editProfile() {
-        LinearLayout form = column();
-        form.setPadding(ui_.dp(20), ui_.dp(8), ui_.dp(20), 0);
+        run(() -> Api.call(server, "/profile", token, null), result -> {
+            profile = result;
+            editSheet();
+        });
+    }
+
+    private void editSheet() {
+        Popup sheet = open(Popup.Style.SHEET);
+        if (sheet == null) return;
+        sheet.panel.addView(heading("Изменить профиль"));
         String[] keys = {"phone", "bio", "birthday"};
-        String[] hints = {"Телефон", "О себе", "День рождения"};
+        String[] labels = {"Телефон", "О себе", "День рождения"};
+        int[] types = {InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                InputType.TYPE_CLASS_TEXT};
+        int[] limits = {24, 300, 24};
         EditText[] inputs = new EditText[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            inputs[i] = new EditText(this);
-            inputs[i].setHint(hints[i]);
-            inputs[i].setText(profile.optString(keys[i]));
-            form.addView(inputs[i]);
+            TextView label = ui_.text(labels[i], 12, ui_.accent, ui_.bold);
+            label.setPadding(ui_.dp(6), ui_.dp(10), 0, ui_.dp(4));
+            sheet.panel.addView(label);
+            inputs[i] = popupInput(sheet.panel, labels[i], profile.optString(keys[i]));
+            inputs[i].setInputType(types[i]);
+            inputs[i].setFilters(new InputFilter[]{new InputFilter.LengthFilter(limits[i])});
         }
-        new AlertDialog.Builder(this).setTitle("Изменить профиль").setView(form)
-                .setPositiveButton("Сохранить", (d, w) -> {
-                    JSONObject data = new JSONObject();
-                    try {
-                        for (int i = 0; i < keys.length; i++) data.put(keys[i], inputs[i].getText().toString());
-                    } catch (JSONException e) {
-                        return;
-                    }
-                    run(() -> Api.call(server, "/profile", token, data), result -> {
-                        profile = result;
-                        if (peer == null) showMain();
-                        toast("Сохранено");
-                    });
-                })
-                .setNegativeButton("Отмена", null).show();
+        LinearLayout buttons = row();
+        buttons.addView(wideButton("Отмена", ui_.chip, ui_.text, v -> sheet.dismiss()),
+                new LinearLayout.LayoutParams(0, ui_.dp(50), 1));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ui_.dp(50), 1);
+        p.leftMargin = ui_.dp(10);
+        buttons.addView(wideButton("Сохранить", ui_.accent, Color.WHITE, v -> {
+            Motion.play(v, Motion.Icon.PULSE);
+            JSONObject data = new JSONObject();
+            try {
+                for (int i = 0; i < keys.length; i++) data.put(keys[i], inputs[i].getText().toString());
+            } catch (JSONException e) {
+                return;
+            }
+            run(() -> Api.call(server, "/profile", token, data), result -> {
+                profile = result;
+                sheet.dismiss();
+                if (peer == null) showMain();
+                toast("Сохранено ✓");
+            });
+        }), p);
+        sheet.panel.addView(buttons, spaced(-2, 18));
+        sheet.show();
+    }
+
+    private void menu() {
+        Popup menu = open(Popup.Style.MENU);
+        if (menu == null) return;
+        menuItem(menu, R.drawable.ic_edit, "Изменить профиль", this::editProfile);
+        menuItem(menu, R.drawable.ic_back, "Выйти из аккаунта", this::logout);
+        menu.show();
+    }
+
+    private void menuItem(Popup menu, int icon, String label, Runnable action) {
+        LinearLayout item = row();
+        item.setPadding(ui_.dp(12), ui_.dp(13), ui_.dp(12), ui_.dp(13));
+        item.setBackground(ui_.pressable(0, 20));
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        image.setColorFilter(ui_.accent);
+        item.addView(image, square(20));
+        TextView text = ui_.text(label, 14, ui_.text, ui_.bold);
+        text.setPadding(ui_.dp(12), 0, 0, 0);
+        item.addView(text);
+        item.setOnClickListener(v -> {
+            menu.dismiss();
+            action.run();
+        });
+        menu.panel.addView(item);
+    }
+
+    /** Короткое окно с текстом. */
+    private void notice(String title, String text) {
+        Popup window = open(Popup.Style.ZOOM);
+        if (window == null) return;
+        window.panel.addView(heading(title));
+        TextView body = ui_.text(text, 14, ui_.muted, ui_.regular);
+        body.setPadding(ui_.dp(6), ui_.dp(4), ui_.dp(6), ui_.dp(16));
+        window.panel.addView(body);
+        window.panel.addView(wideButton("Понятно", ui_.accent, Color.WHITE, v -> window.dismiss()),
+                new LinearLayout.LayoutParams(-1, ui_.dp(48)));
+        window.show();
+    }
+
+    /** Новое окно или null, если одно уже открыто (защита от двойного нажатия). */
+    private Popup open(Popup.Style style) {
+        if (popup != null) {
+            if (popup.active()) return null;
+            popup.dismissNow();   // прошлое окно ещё доигрывает закрытие
+        }
+        popup = new Popup(this, ui_, style);
+        return popup;
+    }
+
+    private void closePopup() {
+        if (popup != null) popup.dismissNow();
+        popup = null;
+    }
+
+    private TextView heading(String value) {
+        TextView t = ui_.text(value, 19, ui_.text, ui_.heavy);
+        t.setPadding(ui_.dp(6), 0, 0, ui_.dp(6));
+        return t;
+    }
+
+    private EditText popupInput(LinearLayout parent, String hint, String value) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setText(value);
+        e.setSingleLine(true);
+        e.setTextColor(ui_.text);
+        e.setHintTextColor(ui_.muted);
+        e.setTypeface(ui_.bold);
+        e.setTextSize(15);
+        e.setBackground(ui_.round(ui_.bg, 18));
+        e.setPadding(ui_.dp(16), 0, ui_.dp(16), 0);
+        parent.addView(e, new LinearLayout.LayoutParams(-1, ui_.dp(50)));
+        return e;
     }
 
     // ---------- несколько аккаунтов ----------
@@ -668,6 +799,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
     }
 
     private void forgetScreenState() {
+        closePopup();
+        waiting = false;
         session++;
         token = null;
         dock = null;
@@ -686,6 +819,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         prefs.edit().putString("server", server).putString("name", name).putString("token", token).apply();
         tab = 0;
         startPolling();
+        enter = Motion.Enter.ACCOUNT;
         showMain();
     }
 
@@ -693,25 +827,61 @@ public class MainActivity extends Activity implements RubberDock.Host {
         forgetScreenState();
         prefs.edit().remove("token").apply();
         name = "";
+        enter = Motion.Enter.ADD_ACCOUNT;
         showLogin();
     }
 
     private void searchDialog() {
-        EditText query = new EditText(this);
-        query.setHint("Имя");
-        query.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Поиск").setView(query)
-                .setPositiveButton("Найти", (d, w) -> {
-                    String q = query.getText().toString().trim().toLowerCase();
-                    for (String user : users) {
-                        if (!q.isEmpty() && user.contains(q)) {
-                            showChat(user);
-                            return;
-                        }
-                    }
-                    toast("Никого не нашлось");
-                })
-                .setNegativeButton("Отмена", null).show();
+        Popup search = open(Popup.Style.DROP);
+        if (search == null) return;
+        EditText query = popupInput(search.panel, "Поиск по имени", "");
+        LinearLayout found = column();
+        search.panel.addView(found);
+        Runnable update = () -> {
+            found.removeAllViews();
+            String q = query.getText().toString().trim().toLowerCase();
+            int shown = 0;
+            for (String user : users) {
+                if (!user.contains(q) || shown == 5) continue;
+                LinearLayout item = row();
+                item.setPadding(ui_.dp(6), ui_.dp(8), ui_.dp(6), ui_.dp(8));
+                item.setBackground(ui_.pressable(0, 18));
+                item.addView(ui_.avatar(user, 40, online.contains(user)));
+                TextView label = oneLine(ui_.text(user, 15, ui_.text, ui_.bold));
+                label.setPadding(ui_.dp(12), 0, 0, 0);
+                item.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+                item.setOnClickListener(v -> {
+                    search.dismiss();
+                    openChat(user);
+                });
+                found.addView(item);
+                Motion.cascade(item, shown++);
+            }
+            if (shown == 0) {
+                TextView empty = ui_.text("Никого не нашлось", 14, ui_.muted, ui_.regular);
+                empty.setPadding(ui_.dp(6), ui_.dp(12), 0, ui_.dp(4));
+                found.addView(empty);
+            }
+        };
+        query.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                update.run();
+            }
+        });
+        update.run();
+        search.show();
+        query.requestFocus();
+        query.postDelayed(() -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT), 200);
     }
 
     private void showChat(String user) {
@@ -725,7 +895,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         header.setPadding(ui_.dp(8), ui_.dp(8), ui_.dp(8), ui_.dp(8));
         header.setBackground(ui_.round(ui_.card, 30));
         ImageView back = ui_.icon(R.drawable.ic_back, ui_.text, 10, 0);
-        back.setOnClickListener(v -> showMain());
+        back.setOnClickListener(v -> then(v, Motion.Icon.NUDGE_LEFT, 110, this::closeChat));
         header.addView(back, square(44));
         header.addView(ui_.avatar(user, 46, online.contains(user)), margins(-2, -2, 4, 0, 0, 0));
         LinearLayout who = column();
@@ -735,7 +905,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         who.addView(status);
         header.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
         ImageView call = ui_.icon(R.drawable.ic_call, ui_.text, 11, 0);
-        call.setOnClickListener(v -> soon());
+        call.setOnClickListener(v -> act(v, Motion.Icon.RING, this::soon));
         header.addView(call, square(46));
         root.addView(header, margins(-1, -2, 10, 10, 10, 0));
 
@@ -748,7 +918,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout bar = row();
         bar.setGravity(Gravity.BOTTOM);
         ImageView camera = ui_.icon(R.drawable.ic_camera, Color.WHITE, 12, ui_.accent);
-        camera.setOnClickListener(v -> soon());
+        camera.setOnClickListener(v -> act(v, Motion.Icon.SHUTTER, this::soon));
         bar.addView(camera, square(50));
 
         LinearLayout pill = row();
@@ -766,10 +936,10 @@ public class MainActivity extends Activity implements RubberDock.Host {
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         pill.addView(message, new LinearLayout.LayoutParams(0, -2, 1));
         ImageView clip = ui_.icon(R.drawable.ic_clip, ui_.muted, 8, 0);
-        clip.setOnClickListener(v -> soon());
+        clip.setOnClickListener(v -> act(v, Motion.Icon.SWING, this::soon));
         pill.addView(clip, square(40));
         ImageView emoji = ui_.icon(R.drawable.ic_emoji, ui_.muted, 8, 0);
-        emoji.setOnClickListener(v -> emojiDialog(message));
+        emoji.setOnClickListener(v -> act(v, Motion.Icon.WOBBLE, () -> emojiDialog(message)));
         pill.addView(emoji, square(40));
         pill.setMinimumHeight(ui_.dp(50));
         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -779,25 +949,50 @@ public class MainActivity extends Activity implements RubberDock.Host {
         ImageView send = ui_.icon(R.drawable.ic_send, Color.WHITE, 13, ui_.accent);
         send.setOnClickListener(v -> {
             String value = message.getText().toString().trim();
-            if (value.isEmpty()) return;
+            if (value.isEmpty()) {
+                Motion.play(message, Motion.Icon.TILT);
+                return;
+            }
+            Motion.play(v, Motion.Icon.LAUNCH);
             run(() -> Api.call(server, "/send", token, new JSONObject().put("to", user).put("text", value)),
                     result -> message.setText(""));
         });
         bar.addView(send, square(50));
         root.addView(bar, margins(-1, -2, 10, 4, 10, 10));
         setContentView(root);
+        Motion.enter(root, takeEnter());
 
-        for (JSONObject m : messages) addBubble(m);
+        for (JSONObject m : messages) addBubble(m, false);
         loadUsers();
     }
 
     private void emojiDialog(EditText target) {
+        Popup picker = open(Popup.Style.BUBBLE);
+        if (picker == null) return;
         String[] emoji = {"😊", "😂", "❤️", "👍", "👋", "🔥", "😢", "😮", "💕", "✨"};
-        new AlertDialog.Builder(this).setItems(emoji, (d, i) ->
-                target.getText().insert(Math.max(target.getSelectionStart(), 0), emoji[i])).show();
+        LinearLayout line = null;
+        for (int i = 0; i < emoji.length; i++) {
+            if (i % 5 == 0) {
+                line = row();
+                picker.panel.addView(line);
+            }
+            String value = emoji[i];
+            TextView cell = ui_.text(value, 28, ui_.text, ui_.regular);
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(0, ui_.dp(10), 0, ui_.dp(10));
+            cell.setBackground(ui_.pressable(0, 18));
+            cell.setOnClickListener(v -> {
+                // окно остаётся открытым, чтобы можно было выбрать несколько
+                Motion.play(v, Motion.Icon.HOP);
+                target.getText().insert(Math.max(target.getSelectionStart(), 0), value);
+            });
+            line.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+            Motion.cascade(cell, i);
+        }
+        picker.show();
     }
 
-    private void addBubble(JSONObject m) {
+    private void addBubble(JSONObject m, boolean animate) {
         if (chatList == null || peer == null) return;
         boolean mine = m.optString("from").equals(name) && m.optString("to").equals(peer);
         boolean theirs = m.optString("from").equals(peer) && m.optString("to").equals(name);
@@ -834,6 +1029,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout.LayoutParams p = margins(-2, -2, 0, 7, 0, 0);
         p.gravity = mine ? Gravity.END : Gravity.START;
         chatList.addView(bubble, p);
+        if (animate) Motion.message(bubble, mine);
         chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
     }
 
@@ -865,6 +1061,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
                     tab = 0;
                     storeAccount(true);
                     startPolling();
+                    enter = Motion.Enter.WELCOME;
                     showMain();
                 });
     }
@@ -874,7 +1071,10 @@ public class MainActivity extends Activity implements RubberDock.Host {
         forgetScreenState();
         prefs.edit().remove("token").apply();
         List<JSONObject> rest = accounts();
-        if (rest.isEmpty()) showLogin();
+        if (rest.isEmpty()) {
+            enter = Motion.Enter.GOODBYE;
+            showLogin();
+        }
         else switchTo(rest.get(rest.size() - 1));
     }
 
@@ -925,7 +1125,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
                         if (session != mine) return;
                         for (JSONObject m : fresh) {
                             messages.add(m);
-                            addBubble(m);
+                            addBubble(m, fresh.size() <= 3);
                         }
                         if (!fresh.isEmpty()) fillRows();
                     });
@@ -1013,7 +1213,74 @@ public class MainActivity extends Activity implements RubberDock.Host {
         toast("Скоро будет");
     }
 
+    /** Плашка в стиле приложения: выскакивает снизу и сама уезжает. */
     private void toast(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        if (message == null || isFinishing() || isDestroyed()) return;
+        ViewGroup host = popup != null && popup.active()
+                ? popup.root : (ViewGroup) getWindow().getDecorView();
+        if (banner != null && banner.getParent() != null) ((ViewGroup) banner.getParent()).removeView(banner);
+        TextView view = ui_.text(message, 14, Color.WHITE, ui_.bold);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(ui_.dp(22), ui_.dp(13), ui_.dp(22), ui_.dp(13));
+        view.setBackground(ui_.round(ui_.accent, 26));
+        view.setElevation(ui_.dp(12));
+        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        boolean onPopup = host != getWindow().getDecorView();
+        p.setMargins(ui_.dp(24), ui_.dp(48), ui_.dp(24),
+                onPopup ? ui_.dp(24) : ui_.dp(104) + (insets == null ? 0 : insets.getSystemWindowInsetBottom()));
+        if (onPopup) p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        host.addView(view, p);
+        banner = view;
+        view.setAlpha(0);
+        view.setTranslationY(ui_.dp(30));
+        view.setScaleX(.8f);
+        view.animate().alpha(1).translationY(0).scaleX(1).setDuration(320)
+                .setInterpolator(new OvershootInterpolator(1.6f))
+                .withEndAction(() -> view.animate().alpha(0).translationY(ui_.dp(16)).setStartDelay(1800)
+                        .setDuration(220).withEndAction(() -> host.removeView(view)));
+    }
+
+    // ---------- переходы ----------
+
+    private Motion.Enter takeEnter() {
+        Motion.Enter how = enter;
+        enter = Motion.Enter.NONE;
+        return how;
+    }
+
+    private void openChat(String user) {
+        closePopupSoftly();
+        enter = Motion.Enter.CHAT;
+        showChat(user);
+    }
+
+    private void closeChat() {
+        if (peer == null) return;
+        enter = Motion.Enter.BACK;
+        showMain();
+    }
+
+    private void closePopupSoftly() {
+        if (popup != null) popup.dismiss();
+    }
+
+    /** Анимация и действие сразу. */
+    private void act(View v, Motion.Icon motion, Runnable action) {
+        Motion.play(v, motion);
+        action.run();
+    }
+
+    /** Действие после того, как анимацию успели увидеть. Повторные нажатия отбрасываются. */
+    private void then(View v, Motion.Icon motion, int delay, Runnable action) {
+        if (waiting) return;
+        waiting = true;
+        Motion.play(v, motion);
+        int started = session;
+        ui.postDelayed(() -> {
+            waiting = false;
+            if (started == session && !isDestroyed()) action.run();
+        }, delay);
     }
 }
