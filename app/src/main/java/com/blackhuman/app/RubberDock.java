@@ -27,7 +27,8 @@ final class RubberDock extends FrameLayout {
         void onExpanded(boolean expanded);
     }
 
-    private static final int TAB_W = 64, TAB_H = 56, GAP = 4;
+    private static final int TAB_W = 78, TAB_H = 47, GAP = 4;
+    private static final int PAD = 8;   // сумма полей панели вокруг значков (по 4 dp сверху и снизу)
     private static final int SIDE = 6;   // поля по бокам значков, чтобы пилюле было куда качнуться
 
     private static final class Spring {
@@ -56,6 +57,7 @@ final class RubberDock extends FrameLayout {
 
     private final Ui ui;
     private final Host host;
+    private final String[] labels;
     private final int count, tabsWidth;
     private final Drawable[] icons;
     private final LinearLayout card;
@@ -66,10 +68,11 @@ final class RubberDock extends FrameLayout {
     private boolean expanded, running;
     private long last;
 
-    RubberDock(Context context, Ui ui, int[] iconIds, int selected, Host host) {
+    RubberDock(Context context, Ui ui, int[] iconIds, String[] labels, int selected, Host host) {
         super(context);
         this.ui = ui;
         this.host = host;
+        this.labels = labels;
         count = iconIds.length;
         active = selected;
         tabsWidth = count * TAB_W + (count - 1) * GAP;
@@ -81,8 +84,8 @@ final class RubberDock extends FrameLayout {
         }
         left = new Spring(center(selected) - TAB_W / 2f, 640, 38);
         right = new Spring(center(selected) + TAB_W / 2f, 640, 38);
-        width = new Spring(tabsWidth + 12, 340, 21);
-        height = new Spring(TAB_H + 12, 230, 21);
+        width = new Spring(tabsWidth + PAD, 340, 21);
+        height = new Spring(TAB_H + PAD, 230, 21);
 
         setBackground(ui.round(ui.card, 34));
         setClipToOutline(true);
@@ -96,14 +99,14 @@ final class RubberDock extends FrameLayout {
         addView(card, new LayoutParams(cardWidth(), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         tabs = new Tabs(context);
         LayoutParams p = new LayoutParams(ui.dp(tabsWidth + 2 * SIDE), ui.dp(TAB_H), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        p.bottomMargin = ui.dp(6);
+        p.bottomMargin = ui.dp(PAD / 2);
         addView(tabs, p);
     }
 
     /** Начальные параметры для родительского FrameLayout. */
     LayoutParams dockParams() {
         LayoutParams p = new LayoutParams(ui.dp(width.x), ui.dp(height.x), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        p.bottomMargin = ui.dp(12);
+        p.bottomMargin = ui.dp(8);
         return p;
     }
 
@@ -133,9 +136,9 @@ final class RubberDock extends FrameLayout {
     void collapse() {
         if (!expanded) return;
         expanded = false;
-        width.t = tabsWidth + 12;
+        width.t = tabsWidth + PAD;
         width.tune(300, 20);
-        height.t = TAB_H + 12;
+        height.t = TAB_H + PAD;
         height.tune(420, 30);
         card.animate().alpha(0).setDuration(140).withEndAction(() -> {
             if (!expanded) card.setVisibility(INVISIBLE);
@@ -161,7 +164,7 @@ final class RubberDock extends FrameLayout {
         card.measure(MeasureSpec.makeMeasureSpec(cardWidth(), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
         width.t = cardWidth() / getResources().getDisplayMetrics().density;
-        height.t = TAB_H + 12 + card.getMeasuredHeight() / getResources().getDisplayMetrics().density;
+        height.t = TAB_H + PAD + card.getMeasuredHeight() / getResources().getDisplayMetrics().density;
         for (int i = 0; animate && i < card.getChildCount(); i++) {
             View child = card.getChildAt(i);
             child.setAlpha(0);
@@ -227,6 +230,7 @@ final class RubberDock extends FrameLayout {
     /** Значки и пилюля. Внутри пилюли значки перекрашиваются в белый. */
     private final class Tabs extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path pill = new Path();
         private float downX, lastX;
         private boolean dragging;
@@ -234,6 +238,9 @@ final class RubberDock extends FrameLayout {
 
         Tabs(Context context) {
             super(context);
+            text.setTypeface(ui.bold);
+            text.setTextSize(ui.dp(11));
+            text.setTextAlign(Paint.Align.CENTER);
         }
 
         @Override
@@ -264,11 +271,13 @@ final class RubberDock extends FrameLayout {
 
         private void drawIcons(Canvas canvas, int color) {
             for (int i = 0; i < count; i++) {
-                int half = ui.dp(12 * pops[i].x / 1000f);
-                int x = ui.dp(center(i)), y = ui.dp(TAB_H / 2f);
+                int half = ui.dp(11 * pops[i].x / 1000f);
+                int x = ui.dp(center(i)), y = ui.dp(17);
                 icons[i].setTint(color);
                 icons[i].setBounds(x - half, y - half, x + half, y + half);
                 icons[i].draw(canvas);
+                text.setColor(color);
+                canvas.drawText(labels[i], x, ui.dp(40), text);
             }
         }
 

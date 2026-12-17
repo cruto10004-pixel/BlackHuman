@@ -7,7 +7,11 @@ import android.text.TextWatcher;
 import android.view.WindowInsets;
 import android.view.animation.OvershootInterpolator;
 import android.view.inputmethod.InputMethodManager;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.Spannable;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.widget.FrameLayout;
@@ -265,7 +269,9 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout root = screen();
 
         TextView barTitle = ui_.text(tab == 2 ? "Настройки" : name, 19, ui_.text, ui_.heavy);
-        if (tab >= 2) topBar(root, barTitle, tab == 2);
+        LinearLayout cover = null;   // шапка профиля лежит поверх прокрутки
+        if (tab == 2) topBar(root, barTitle, true);
+        else if (tab == 3) cover = makeTopBar(barTitle, false, true);
         LinearLayout header = row();
         header.setPadding(ui_.dp(16), ui_.dp(14), ui_.dp(12), ui_.dp(10));
         header.addView(ui_.avatar(name, 48, false));
@@ -308,6 +314,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         content.setPadding(ui_.dp(8), 0, ui_.dp(8), ui_.dp(168));
         scroll.addView(content);
         body.addView(scroll);
+        if (cover != null) body.addView(cover, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         if (tab == 2) {
             settings(content);
         } else if (tab == 3) {
@@ -322,14 +329,20 @@ public class MainActivity extends Activity implements RubberDock.Host {
             fab.setOnClickListener(v -> then(v, Motion.Icon.SPIN, 220, () -> openTab(1)));
             FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui_.dp(62), ui_.dp(62),
                     Gravity.BOTTOM | Gravity.END);
-            p.setMargins(0, 0, ui_.dp(18), ui_.dp(92));
+            p.setMargins(0, 0, ui_.dp(18), ui_.dp(80));
             body.addView(fab, p);
         }
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         if (tab >= 2) {
-            float start = ui_.dp(110), range = ui_.dp(50);
-            scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) ->
-                    barTitle.setAlpha(Math.max(0, Math.min(1, (y - start) / range))));
+            float start = ui_.dp(tab == 3 ? 150 : 110), range = ui_.dp(tab == 3 ? 40 : 50);
+            ColorDrawable veil = new ColorDrawable(ui_.bg);
+            veil.setAlpha(0);
+            if (cover != null) cover.setBackground(veil);
+            scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+                float shown = Math.max(0, Math.min(1, (y - start) / range));
+                barTitle.setAlpha(shown);
+                veil.setAlpha((int) (shown * 235));
+            });
         }
         FrameLayout layers = new FrameLayout(this);
         layers.addView(root);
@@ -340,7 +353,8 @@ public class MainActivity extends Activity implements RubberDock.Host {
         if (dock == null) {
             int[] icons = {R.drawable.ic_chat, R.drawable.ic_people, R.drawable.ic_settings,
                     R.drawable.ic_person};
-            dock = new RubberDock(this, ui_, icons, tab, this);
+            String[] labels = {"Чаты", "Контакты", "Настройки", "Профиль"};
+            dock = new RubberDock(this, ui_, icons, labels, tab, this);
         } else if (dock.getParent() != null) {
             ((ViewGroup) dock.getParent()).removeView(dock);
         }
@@ -510,8 +524,14 @@ public class MainActivity extends Activity implements RubberDock.Host {
 
     /** Круглая кнопка слева, кнопки справа, заголовок появляется при прокрутке. */
     void topBar(LinearLayout root, TextView title, boolean withSearch) {
+        root.addView(makeTopBar(title, withSearch, false));
+    }
+
+    /** compact: поля как на экране профиля, шапка лежит поверх прокрутки. */
+    LinearLayout makeTopBar(TextView title, boolean withSearch, boolean compact) {
         LinearLayout bar = row();
-        bar.setPadding(ui_.dp(12), ui_.dp(10), ui_.dp(12), ui_.dp(6));
+        if (compact) bar.setPadding(ui_.dp(6), ui_.dp(5), ui_.dp(6), 0);
+        else bar.setPadding(ui_.dp(12), ui_.dp(10), ui_.dp(12), ui_.dp(6));
         ImageView qr = ui_.icon(R.drawable.ic_qr, ui_.text, 11, ui_.card);
         qr.setOnClickListener(v -> act(v, Motion.Icon.FLIP, this::soon));
         bar.addView(qr, square(46));
@@ -531,7 +551,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         more.setOnClickListener(v -> act(v, Motion.Icon.QUARTER, this::menu));
         actions.addView(more, square(46));
         bar.addView(actions);
-        root.addView(bar);
+        return bar;
     }
 
     void profileHead(LinearLayout content, String subtitle, boolean badge) {
@@ -639,76 +659,207 @@ public class MainActivity extends Activity implements RubberDock.Host {
         content.addView(item);
     }
 
+    /** Экран профиля: размеры и расположение сняты со скриншота (1080 px ≈ 392 dp). */
     void profile(LinearLayout content) {
-        profileHead(content, "@" + name + " · в сети", false);
+        FrameLayout photo = new FrameLayout(this);
+        photo.addView(ui_.avatar(myDisplay(), 96, false));
+        photo.setOnClickListener(v -> Motion.play(v, Motion.Icon.BOUNCE));
+        LinearLayout.LayoutParams ph = margins(-2, -2, 0, 34, 0, 0);
+        ph.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(photo, ph);
+        TextView title = oneLine(ui_.text(myDisplay(), 20, ui_.text, ui_.heavy));
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(ui_.dp(24), ui_.dp(18), ui_.dp(24), 0);
+        content.addView(title);
+        TextView sub = ui_.text("в сети", 15, ui_.accent, ui_.heavy);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, ui_.dp(2), 0, 0);
+        content.addView(sub);
 
         LinearLayout tiles = row();
+        tiles.setPadding(ui_.dp(6), ui_.dp(21), ui_.dp(6), 0);
         tile(tiles, R.drawable.ic_addphoto, "Выбрать фото", Motion.Icon.SHUTTER, this::soon);
         tile(tiles, R.drawable.ic_edit, "Изменить", Motion.Icon.TILT, this::editProfile);
         tile(tiles, R.drawable.ic_settings, "Настройки", Motion.Icon.SPIN, () -> openTab(2));
         content.addView(tiles);
 
         LinearLayout music = row();
-        music.setPadding(ui_.dp(14), ui_.dp(7), ui_.dp(14), ui_.dp(7));
-        music.setBackground(ui_.pressable(ui_.card, 18));
+        music.setPadding(ui_.dp(12), ui_.dp(2), ui_.dp(12), ui_.dp(2));
+        music.setBackground(ui_.pressable(ui_.card, 20));
         music.setOnClickListener(v -> act(((ViewGroup) v).getChildAt(0), Motion.Icon.HOP, this::soon));
         ImageView note = new ImageView(this);
         note.setImageResource(R.drawable.ic_music);
-        note.setColorFilter(ui_.accent);
-        music.addView(note, square(18));
+        note.setColorFilter(ui_.text);
+        music.addView(note, square(16));
         TextView track = ui_.text("Добавить музыку", 13, ui_.text, ui_.bold);
         track.setPadding(ui_.dp(8), 0, 0, 0);
         music.addView(track);
-        LinearLayout.LayoutParams mp = margins(-2, -2, 0, 12, 0, 8);
+        LinearLayout.LayoutParams mp = margins(-2, -2, 0, 10, 0, 0);
         mp.gravity = Gravity.CENTER_HORIZONTAL;
         content.addView(music, mp);
 
-        content.addView(section("Канал"));
-        option(content, R.drawable.ic_chat, ui_.accent, Motion.Icon.HOP, "Мой канал", profile.optString("channel").isEmpty() ? "Создать канал" : profile.optString("channel"),
-                () -> account.channel(name, null));
+        // канал: заголовок, число записей, последняя запись
+        String channelName = profile.optString("channel");
+        JSONObject data = profile.optJSONObject("channel_data");
+        JSONArray posts = data == null ? null : data.optJSONArray("posts");
+        int count = posts == null ? 0 : posts.length();
+        JSONObject latest = count > 0 ? posts.optJSONObject(0) : null;
 
+        LinearLayout head = row();
+        head.setPadding(ui_.dp(21), ui_.dp(33), ui_.dp(21), 0);
+        head.addView(ui_.text("Канал", 16, ui_.text, ui_.heavy));
+        if (count > 0) {
+            TextView chip = ui_.text(count + " " + plural(count, "запись", "записи", "записей"), 12, ui_.text, ui_.bold);
+            chip.setPadding(ui_.dp(10), ui_.dp(2), ui_.dp(10), ui_.dp(2));
+            chip.setBackground(ui_.round(ui_.card, 20));
+            head.addView(chip, margins(-2, -2, 5, 0, 0, 0));
+        }
+        content.addView(head);
+
+        LinearLayout item = row();
+        item.setGravity(Gravity.TOP);
+        item.setPadding(ui_.dp(20), ui_.dp(5), ui_.dp(20), ui_.dp(4));
+        item.setBackground(ui_.pressable(0, 18));
+        View logo = channelName.isEmpty()
+                ? ui_.icon(R.drawable.ic_plus, Color.WHITE, 16, ui_.accent)
+                : ui_.avatar(channelName, 56, false);
+        item.addView(logo, square(56));
+        LinearLayout texts = column();
+        texts.setPadding(ui_.dp(18), 0, 0, 0);
+        LinearLayout line = row();
+        line.addView(oneLine(ui_.text(channelName.isEmpty() ? "Создать канал" : channelName, 16, ui_.text, ui_.heavy)),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        if (latest != null) {
+            line.addView(ui_.text(new SimpleDateFormat("dd.MM.yy", Locale.getDefault())
+                    .format(new Date(latest.optLong("time") * 1000)), 12, ui_.muted, ui_.regular));
+        }
+        texts.addView(line);
+        String preview = channelName.isEmpty() ? "Здесь появятся твои записи"
+                : latest == null ? "Записей пока нет" : latest.optString("text");
+        TextView previewText = ui_.text(preview, 14, ui_.muted, ui_.regular);
+        previewText.setMaxLines(2);
+        previewText.setEllipsize(TextUtils.TruncateAt.END);
+        previewText.setPadding(0, ui_.dp(3), 0, 0);
+        texts.addView(previewText);
+        item.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        item.setOnClickListener(v -> act(logo, Motion.Icon.HOP, () -> account.channel(name, null)));
+        content.addView(item);
+
+        content.addView(new View(this), new LinearLayout.LayoutParams(1, ui_.dp(20)));
         field(content, profile.optString("phone"), "Телефон");
-        field(content, profile.optString("bio"), "О себе");
+        field(content, profile.optString("bio"), "О себе", true);
         field(content, "@" + name, "Имя пользователя");
         field(content, AccountScreens.pretty(profile.optString("birthday")), "День рождения");
+
+        // вкладки публикаций
+        HorizontalScrollView sections = new HorizontalScrollView(this);
+        sections.setHorizontalScrollBarEnabled(false);
+        sections.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sections.setBackground(ui_.round(ui_.card, 18));
+        LinearLayout strip = row();
+        strip.setPadding(ui_.dp(4), ui_.dp(4), ui_.dp(4), ui_.dp(4));
+        String[] names = {"Публикации", "Архив публикаций", "Подарки"};
+        for (int i = 0; i < names.length; i++) {
+            int index = i;
+            TextView label = ui_.text(names[i], 14, i == 0 ? ui_.text : ui_.muted, ui_.heavy);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(ui_.dp(12), 0, ui_.dp(12), 0);
+            if (i == 0) label.setBackground(ui_.round(ui_.chip, 14));
+            label.setOnClickListener(v -> {
+                Motion.play(v, Motion.Icon.RUBBER);
+                if (index > 0) soon();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, ui_.dp(28));
+            lp.rightMargin = ui_.dp(4);
+            strip.addView(label, lp);
+        }
+        sections.addView(strip);
+        content.addView(sections, margins(-1, -2, 5, 16, 5, 0));
+        TextView none = ui_.text("Публикаций пока нет", 14, ui_.muted, ui_.regular);
+        none.setGravity(Gravity.CENTER);
+        none.setPadding(0, ui_.dp(36), 0, ui_.dp(8));
+        content.addView(none);
+    }
+
+    static String plural(int n, String one, String few, String many) {
+        int tail = n % 100;
+        if (tail >= 11 && tail <= 14) return many;
+        switch (n % 10) {
+            case 1:
+                return one;
+            case 2:
+            case 3:
+            case 4:
+                return few;
+            default:
+                return many;
+        }
     }
 
     void tile(LinearLayout parent, int icon, String label, Motion.Icon motion, Runnable action) {
         LinearLayout tile = column();
         tile.setGravity(Gravity.CENTER);
-        tile.setPadding(0, ui_.dp(12), 0, ui_.dp(10));
-        tile.setBackground(ui_.pressable(ui_.card, 20));
+        tile.setPadding(0, ui_.dp(7), 0, ui_.dp(6));
+        tile.setBackground(ui_.pressable(ui_.card, 24));
         ImageView image = new ImageView(this);
         tile.setOnClickListener(v -> {
             if (motion == Motion.Icon.SPIN) then(image, motion, 260, action);
             else act(image, motion, action);
         });
         image.setImageResource(icon);
-        image.setColorFilter(ui_.accent);
-        tile.addView(image, square(26));
-        TextView text = ui_.text(label, 12, ui_.text, ui_.bold);
+        image.setColorFilter(ui_.text);
+        tile.addView(image, square(22));
+        TextView text = ui_.text(label, 13, ui_.text, ui_.bold);
         text.setGravity(Gravity.CENTER);
-        text.setPadding(0, ui_.dp(5), 0, 0);
+        text.setPadding(0, ui_.dp(3), 0, 0);
         tile.addView(text);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-        p.setMargins(ui_.dp(5), 0, ui_.dp(5), 0);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ui_.dp(55), 1);
+        p.setMargins(ui_.dp(3.5f), 0, ui_.dp(3.5f), 0);
         parent.addView(tile, p);
     }
 
     /** Значение крупно, подпись под ним. */
     void field(LinearLayout content, String value, String label) {
+        field(content, value, label, false);
+    }
+
+    /** mentions: слова вида @имя выделяются цветом. */
+    void field(LinearLayout content, String value, String label, boolean mentions) {
         LinearLayout box = column();
-        box.setPadding(ui_.dp(14), ui_.dp(10), ui_.dp(14), ui_.dp(10));
+        box.setPadding(ui_.dp(22), ui_.dp(10), ui_.dp(22), ui_.dp(10));
         box.setBackground(ui_.pressable(0, 18));
         box.setOnClickListener(v -> act(v, Motion.Icon.RUBBER, this::editProfile));
-        box.addView(ui_.text(value.isEmpty() ? "Не указано" : value, 16,
-                value.isEmpty() ? ui_.muted : ui_.text, ui_.heavy));
-        box.addView(ui_.text(label, 13, ui_.muted, ui_.regular));
+        SpannableString shown = new SpannableString(value.isEmpty() ? "Не указано" : value);
+        if (mentions && !value.isEmpty()) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("@\\w{3,}").matcher(value);
+            while (m.find()) {
+                shown.setSpan(new ForegroundColorSpan(ui_.accent), m.start(), m.end(),
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        TextView text = ui_.text("", 17, value.isEmpty() ? ui_.muted : ui_.text, ui_.heavy);
+        text.setText(shown);
+        box.addView(text);
+        TextView caption = ui_.text(label, 13, ui_.muted, ui_.regular);
+        caption.setPadding(0, ui_.dp(3), 0, 0);
+        box.addView(caption);
         content.addView(box);
     }
 
     void loadProfile() {
-        run(() -> Api.call(server, "/profile", token, null), result -> {
+        String me = name;
+        run(() -> {
+            JSONObject mine = Api.call(server, "/profile", token, null);
+            if (!mine.optString("channel").isEmpty()) {
+                try {
+                    mine.put("channel_data", Api.call(server,
+                            "/channel?owner=" + java.net.URLEncoder.encode(me, "UTF-8"), token, null));
+                } catch (Exception ignored) {
+                    // превью канала необязательно
+                }
+            }
+            return mine;
+        }, result -> {
             boolean changed = !result.toString().equals(profile.toString());
             profile = result;
             if (changed && peer == null && subBack == null && tab >= 2) showMain();
