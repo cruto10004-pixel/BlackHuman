@@ -1107,7 +1107,11 @@ public class MainActivity extends Activity implements RubberDock.Host {
 
     void auth(String path, EditText serverInput, EditText nameInput, EditText passInput) {
         String address = serverInput.getText().toString().trim().replaceAll("/+$", "");
-        if (!address.contains("://")) address = "http://" + address;
+        if (!address.contains("://")) {
+            // адрес вида 192.168.1.5:8080 локальный, домен в интернете только по HTTPS
+            boolean local = address.matches("(localhost|[0-9.]+)(:[0-9]+)?");
+            address = (local ? "http://" : "https://") + address;
+        }
         server = address;
         String login = nameInput.getText().toString().trim();
         String password = passInput.getText().toString();

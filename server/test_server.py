@@ -56,6 +56,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/messages?after=0", token=a)[1]["messages"][0]["to"], "katya")
         self.assertEqual(self.call("/login", cred("katya"))[0], 200)
 
+    def test_protection(self):
+        cred = {"name": "guard", "password": "secret1"}
+        self.call("/register", cred)
+        for _ in range(10):
+            self.assertEqual(self.call("/login", {"name": "guard", "password": "wrong11"})[0], 403)
+        self.assertEqual(self.call("/login", cred)[0], 429)
+        os.environ["REGISTRATION"] = "closed"
+        try:
+            self.assertEqual(self.call("/register", {"name": "late", "password": "secret1"})[0], 403)
+        finally:
+            del os.environ["REGISTRATION"]
+
     def test_chat(self):
         cred = lambda n: {"name": n, "password": "secret1"}
         a = self.call("/register", cred("alice"))[1]["token"]

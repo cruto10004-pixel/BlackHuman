@@ -9,6 +9,8 @@ db = None
 seen = {}  # имя -> время последнего запроса, для статуса «в сети»
 auto_sent = {}  # (кто ответил, кому) -> когда, чтобы автоответ не повторялся постоянно
 AUTO_PAUSE = 3600
+failures = {}  # имя -> времена неудачных входов
+MAX_FAILURES, FAIL_WINDOW = 10, 600
 
 # поле профиля -> (максимальная длина, значение по умолчанию)
 FIELDS = {
@@ -40,6 +42,7 @@ def init_db(path):
     db.commit()
     seen.clear()
     auto_sent.clear()
+    failures.clear()
 
 
 def read_profile(name):
@@ -144,12 +147,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "пароль: минимум 6 символов")
         with lock:
             row = db.execute("SELECT salt, hash FROM users WHERE name=?", (name,)).fetchone()
+            if register and os.environ.get("REGISTRATION", "").strip().lower() == "closed":
+                raise ApiError(403, "регистрация закрыта")
+            now = time.monotonic()
+            recent = [t for t in failures.get(name, []) if now - t < FAIL_WINDOW]
+            if not register and len(recent) >= MAX_FAILURES:
+                raise ApiError(429, "слишком много попыток, подожди 10 минут")
             if register:
                 if row:
                     raise ApiError(409, "имя уже занято")
                 salt = os.urandom(16)
                 db.execute("INSERT INTO users VALUES(?,?,?)", (name, salt, pw_hash(password, salt)))
             elif not row or not hmac.compare_digest(row[1], pw_hash(password, row[0])):
+                failures[name] = recent + [now]
                 raise ApiError(403, "неверное имя или пароль")
             token = secrets.token_hex(32)
             db.execute("INSERT INTO tokens VALUES(?,?)", (token, name))
@@ -288,10 +298,14 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--port", type=int, default=8080)
-    ap.add_argument("--db", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "blackhuman.db"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8080)))
+    # на Railway база лежит на подключённом диске, иначе она стирается при каждом обновлении
+    folder = os.environ.get("RAILWAY_VOLUME_MOUNT_PATH") or os.path.dirname(os.path.abspath(__file__))
+    ap.add_argument("--db", default=os.path.join(folder, "blackhuman.db"))
     args = ap.parse_args()
     init_db(args.db)
+    if os.environ.get("RAILWAY_ENVIRONMENT") and not os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"):
+        print("ВНИМАНИЕ: диск (Volume) не подключён, переписка пропадёт при перезапуске!")
     print(f"BlackHuman сервер: http://{args.host}:{args.port}  (Ctrl+C — стоп)")
     try:
         ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

@@ -10,6 +10,14 @@
     termux-wake-lock
     python server/server.py
 
+## Сервер (Railway)
+
+1. New Project → Deploy from GitHub repo → BlackHuman (сборка по `Dockerfile`).
+2. Подключить к сервису Volume, Mount path `/data`.
+3. Settings → Networking → Generate Domain.
+4. В приложении указать `https://<домен>`.
+5. Зарегистрировать нужные аккаунты и задать переменную `REGISTRATION=closed`.
+
 ## Приложение
 
 GitHub → Actions → Build APK → последний запуск → Artifacts → `BlackHuman-apk`.
