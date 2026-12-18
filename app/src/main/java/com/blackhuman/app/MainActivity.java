@@ -248,7 +248,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         EditText serverInput = field(root, "Адрес сервера", server, InputType.TYPE_TEXT_VARIATION_URI);
         EditText nameInput = field(root, "Имя", name, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         EditText passInput = field(root, "Пароль", "", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(wideButton("Войти", ui_.accent, Color.WHITE,
+        root.addView(wideButton("Войти", ui_.accent, ui_.onAccent,
                 v -> act(v, Motion.Icon.RUBBER,
                 () -> auth("/login", serverInput, nameInput, passInput))), spaced(56, 8));
         root.addView(wideButton("Регистрация", ui_.chip, ui_.text,
@@ -291,7 +291,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             chips.setPadding(ui_.dp(16), 0, ui_.dp(16), ui_.dp(10));
             String[] labels = {"Все", "Чаты", "Группы", "Каналы"};
             for (int i = 0; i < labels.length; i++) {
-                TextView chip = ui_.text(labels[i], 13, i == 0 ? Color.WHITE : ui_.muted, ui_.bold);
+                TextView chip = ui_.text(labels[i], 13, i == 0 ? ui_.onAccent : ui_.muted, ui_.bold);
                 chip.setPadding(ui_.dp(16), ui_.dp(9), ui_.dp(16), ui_.dp(9));
                 chip.setBackground(ui_.pressable(i == 0 ? ui_.accent : ui_.card, 20));
                 if (i > 1) chip.setOnClickListener(v -> {
@@ -325,7 +325,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             fillRows();
         }
         if (tab == 0) {
-            ImageView fab = ui_.icon(R.drawable.ic_edit, Color.WHITE, 18, ui_.accent);
+            ImageView fab = ui_.icon(R.drawable.ic_edit, ui_.onAccent, 18, ui_.accent);
             fab.setElevation(ui_.dp(6));
             fab.setOnClickListener(v -> then(v, Motion.Icon.SPIN, 220, () -> openTab(1)));
             FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ui_.dp(62), ui_.dp(62),
@@ -400,7 +400,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             label.setPadding(ui_.dp(14), 0, 0, 0);
             me.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
             card.addView(me);
-            card.addView(wideButton("Выйти из аккаунта", ui_.accent, Color.WHITE, v -> then(v, Motion.Icon.SQUASH, 240, this::logout)), spaced(48, 14));
+            card.addView(wideButton("Выйти из аккаунта", ui_.accent, ui_.onAccent, v -> then(v, Motion.Icon.SQUASH, 240, this::logout)), spaced(48, 14));
             return;
         }
         List<String> list = new ArrayList<>();
@@ -509,7 +509,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             right.addView(ui_.text(clock(last), 12, ui_.muted, ui_.regular));
             int unread = unread(user);
             if (unread > 0) {
-                TextView badge = ui_.text(String.valueOf(unread), 12, Color.WHITE, ui_.bold);
+                TextView badge = ui_.text(String.valueOf(unread), 12, ui_.onAccent, ui_.bold);
                 badge.setGravity(Gravity.CENTER);
                 badge.setMinWidth(ui_.dp(24));
                 badge.setPadding(ui_.dp(7), ui_.dp(3), ui_.dp(7), ui_.dp(3));
@@ -559,7 +559,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         FrameLayout photo = new FrameLayout(this);
         photo.addView(ui_.avatar(myDisplay(), 108, false));
         if (badge) {
-            ImageView add = ui_.icon(R.drawable.ic_plus, Color.WHITE, 5, ui_.accent);
+            ImageView add = ui_.icon(R.drawable.ic_plus, Color.WHITE, 5, ui_.tile);
             add.setOnClickListener(v -> act(v, Motion.Icon.QUARTER, this::soon));
             photo.addView(add, new FrameLayout.LayoutParams(ui_.dp(34), ui_.dp(34), Gravity.BOTTOM | Gravity.END));
         }
@@ -598,7 +598,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         image.setImageResource(icon);
         image.setColorFilter(Color.WHITE);
         image.setPadding(ui_.dp(8), ui_.dp(8), ui_.dp(8), ui_.dp(8));
-        image.setBackground(ui_.round(color, 12));
+        image.setBackground(ui_.round(ui_.tile, 12));   // все значки настроек одного серого цвета
         item.addView(image, square(40));
         LinearLayout texts = column();
         texts.setPadding(ui_.dp(18), 0, 0, 0);
@@ -618,7 +618,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             accountRow(content, ui_.avatar(other, 38, false), other,
                     v -> then(((ViewGroup) v).getChildAt(0), Motion.Icon.FLIP, 240, () -> switchTo(account)));
         }
-        ImageView plus = ui_.icon(R.drawable.ic_plus, Color.WHITE, 7, ui_.accent);
+        ImageView plus = ui_.icon(R.drawable.ic_plus, Color.WHITE, 7, ui_.tile);
         plus.setClickable(false);
         plus.setLayoutParams(square(38));
         accountRow(content, plus, "Добавить аккаунт",
@@ -722,7 +722,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         item.setPadding(ui_.dp(20), ui_.dp(5), ui_.dp(20), ui_.dp(4));
         item.setBackground(ui_.pressable(0, 18));
         View logo = channelName.isEmpty()
-                ? ui_.icon(R.drawable.ic_plus, Color.WHITE, 16, ui_.accent)
+                ? ui_.icon(R.drawable.ic_plus, Color.WHITE, 16, ui_.tile)
                 : ui_.avatar(channelName, 56, false);
         item.addView(logo, square(56));
         LinearLayout texts = column();
@@ -765,7 +765,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
             TextView label = ui_.text(names[i], 14, i == 0 ? ui_.text : ui_.muted, ui_.heavy);
             label.setGravity(Gravity.CENTER);
             label.setPadding(ui_.dp(12), 0, ui_.dp(12), 0);
-            if (i == 0) label.setBackground(ui_.round(ui_.chip, 14));
+            if (i == 0) label.setBackground(ui_.round(ui_.accentSoft, 14));
             label.setOnClickListener(v -> {
                 Motion.play(v, Motion.Icon.RUBBER);
                 if (index > 0) soon();
@@ -976,7 +976,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         TextView body = ui_.text(text, 14, ui_.muted, ui_.regular);
         body.setPadding(ui_.dp(6), ui_.dp(4), ui_.dp(6), ui_.dp(16));
         window.panel.addView(body);
-        window.panel.addView(wideButton("Понятно", ui_.accent, Color.WHITE, v -> window.dismiss()),
+        window.panel.addView(wideButton("Понятно", ui_.accent, ui_.onAccent, v -> window.dismiss()),
                 new LinearLayout.LayoutParams(-1, ui_.dp(48)));
         window.show();
     }
@@ -1184,7 +1184,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
 
         LinearLayout bar = row();
         bar.setGravity(Gravity.BOTTOM);
-        ImageView camera = ui_.icon(R.drawable.ic_camera, Color.WHITE, 12, ui_.accent);
+        ImageView camera = ui_.icon(R.drawable.ic_camera, ui_.onAccent, 12, ui_.accent);
         camera.setOnClickListener(v -> act(v, Motion.Icon.SHUTTER, this::soon));
         bar.addView(camera, square(50));
 
@@ -1213,7 +1213,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         pp.setMargins(ui_.dp(8), 0, ui_.dp(8), 0);
         bar.addView(pill, pp);
 
-        ImageView send = ui_.icon(R.drawable.ic_send, Color.WHITE, 13, ui_.accent);
+        ImageView send = ui_.icon(R.drawable.ic_send, ui_.onAccent, 13, ui_.accent);
         send.setOnClickListener(v -> {
             String value = message.getText().toString().trim();
             if (value.isEmpty()) {
@@ -1512,7 +1512,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         ViewGroup host = popup != null && popup.active()
                 ? popup.root : (ViewGroup) getWindow().getDecorView();
         if (banner != null && banner.getParent() != null) ((ViewGroup) banner.getParent()).removeView(banner);
-        TextView view = ui_.text(message, 14, Color.WHITE, ui_.bold);
+        TextView view = ui_.text(message, 14, ui_.onAccent, ui_.bold);
         view.setGravity(Gravity.CENTER);
         view.setPadding(ui_.dp(22), ui_.dp(13), ui_.dp(22), ui_.dp(13));
         view.setBackground(ui_.round(ui_.accent, 26));

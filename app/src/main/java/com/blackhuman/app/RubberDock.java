@@ -265,7 +265,7 @@ final class RubberDock extends FrameLayout {
             canvas.drawPath(pill, paint);
             canvas.save();
             canvas.clipPath(pill);
-            drawIcons(canvas, 0xFFFFFFFF);
+            drawIcons(canvas, ui.onAccent);
             canvas.restore();
         }
 

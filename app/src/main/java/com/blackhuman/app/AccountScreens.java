@@ -72,7 +72,7 @@ final class AccountScreens {
         reset();
         TextView title = ui().text("Аккаунт", 19, ui().text, ui().heavy);
         LinearLayout content = app.column();
-        done = ui().icon(R.drawable.ic_check, Color.WHITE, 11, ui().accent);
+        done = ui().icon(R.drawable.ic_check, ui().onAccent, 11, ui().accent);
         done.setOnClickListener(v -> app.act(v, Motion.Icon.BOUNCE, () -> save(new JSONObject(), () -> {
             done.setVisibility(View.INVISIBLE);
             app.toast("Сохранено ✓");
@@ -188,7 +188,7 @@ final class AccountScreens {
         TextView label = app.oneLine(ui().text(other, 16, ui().text, ui().heavy));
         label.setPadding(ui().dp(19), 0, 0, 0);
         item.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView badge = ui().text("", 12, Color.WHITE, ui().bold);
+        TextView badge = ui().text("", 12, ui().onAccent, ui().bold);
         badge.setPadding(ui().dp(8), ui().dp(3), ui().dp(8), ui().dp(3));
         badge.setBackground(ui().round(ui().accent, 20));
         badge.setVisibility(View.GONE);
@@ -304,7 +304,7 @@ final class AccountScreens {
             String value = values[i];
             boolean chosen = app.profile.optString(key).equals(value);
             window.panel.addView(app.wideButton(labels[i] + (chosen ? "  ✓" : ""),
-                    chosen ? ui().accent : ui().chip, chosen ? Color.WHITE : ui().text,
+                    chosen ? ui().accent : ui().chip, chosen ? ui().onAccent : ui().text,
                     v -> apply(window, key, value)), app.spaced(50, 8));
         }
         window.show();
@@ -344,7 +344,7 @@ final class AccountScreens {
         EditText field = app.popupInput(window.panel, title, value);
         field.setInputType(type);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit)});
-        window.panel.addView(app.wideButton("Сохранить", ui().accent, Color.WHITE,
+        window.panel.addView(app.wideButton("Сохранить", ui().accent, ui().onAccent,
                 v -> submit.accept(window, field.getText().toString().trim())), app.spaced(50, 14));
         window.show();
     }
@@ -391,7 +391,7 @@ final class AccountScreens {
         fit.onValueChange(month, 0, 0);
         window.panel.addView(wheels);
 
-        window.panel.addView(app.wideButton("Сохранить", ui().accent, Color.WHITE,
+        window.panel.addView(app.wideButton("Сохранить", ui().accent, ui().onAccent,
                 v -> apply(window, "birthday", String.format(Locale.US, "%d.%d.%d",
                         day.getValue(), month.getValue(), yearWheel.getValue()))), app.spaced(50, 12));
         window.panel.addView(app.wideButton("Убрать дату", ui().chip, ui().text,
@@ -416,7 +416,7 @@ final class AccountScreens {
         EditText text = app.popupInput(window.panel, "Что отвечать", app.profile.optString("auto_text"));
         text.setFilters(new InputFilter[]{new InputFilter.LengthFilter(300)});
         boolean on = app.profile.optString("auto_on").equals("1");
-        window.panel.addView(app.wideButton(on ? "Сохранить" : "Включить", ui().accent, Color.WHITE, v -> {
+        window.panel.addView(app.wideButton(on ? "Сохранить" : "Включить", ui().accent, ui().onAccent, v -> {
             String value = text.getText().toString().trim();
             if (value.isEmpty()) {
                 Motion.play(text, Motion.Icon.TILT);
@@ -479,12 +479,12 @@ final class AccountScreens {
             hint(content, mine ? "Канала пока нет. Придумай название, и он появится в профиле."
                     : "У пользователя нет канала.", null);
             if (mine) {
-                content.addView(app.wideButton("Создать канал", ui().accent, Color.WHITE,
+                content.addView(app.wideButton("Создать канал", ui().accent, ui().onAccent,
                         v -> renameChannel("", back)), app.spaced(52, 12));
             }
         } else {
             if (mine) {
-                content.addView(app.wideButton("Новая запись", ui().accent, Color.WHITE,
+                content.addView(app.wideButton("Новая запись", ui().accent, ui().onAccent,
                         v -> newPost(back)), app.spaced(52, 4));
                 content.addView(app.wideButton("Название или удаление", ui().chip, ui().text,
                         v -> renameChannel(title, back)), app.spaced(48, 8));
