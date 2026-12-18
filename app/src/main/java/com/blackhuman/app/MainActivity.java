@@ -235,11 +235,12 @@ public class MainActivity extends Activity implements RubberDock.Host {
         root.setGravity(Gravity.CENTER_VERTICAL);
         root.setPadding(ui_.dp(28), 0, ui_.dp(28), 0);
 
-        ImageView logo = ui_.icon(R.drawable.ic_chat, Color.WHITE, 22, ui_.accent);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ui_.dp(88), ui_.dp(88));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         root.addView(logo, lp);
-        TextView title = ui_.text("BlackHuman", 32, ui_.text, ui_.heavy);
+        TextView title = ui_.text("MAX", 32, ui_.text, ui_.heavy);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, ui_.dp(16), 0, ui_.dp(24));
         root.addView(title);
@@ -275,7 +276,7 @@ public class MainActivity extends Activity implements RubberDock.Host {
         LinearLayout header = row();
         header.setPadding(ui_.dp(16), ui_.dp(14), ui_.dp(12), ui_.dp(10));
         header.addView(ui_.avatar(name, 48, false));
-        String heading = new String[]{"BlackHuman", "Контакты", "Настройки", "Профиль"}[tab];
+        String heading = new String[]{"MAX", "Контакты", "Настройки", "Профиль"}[tab];
         TextView title = ui_.text(heading, 24, ui_.text, ui_.heavy);
         title.setPadding(ui_.dp(14), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));

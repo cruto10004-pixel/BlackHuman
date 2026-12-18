@@ -2,7 +2,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- HTTP без шифрования: только для локального сервера на этапе разработки -->
     <application
-        android:label="BlackHuman"
+        android:label="MAX"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
